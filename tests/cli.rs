@@ -1,0 +1,47 @@
+mod common;
+
+use common::run;
+use stillwright::cli::tidy;
+
+#[test]
+fn convert_prints_the_number_and_the_unit() {
+    assert_eq!(run(&["convert", "100 C", "F"]), (0, "212 F\n".to_string()));
+    assert_eq!(
+        run(&["convert", "1 atm", "psia"]),
+        (0, "14.6959 psia\n".to_string())
+    );
+}
+
+#[test]
+fn a_bad_quantity_is_an_error_with_exit_two() {
+    let (code, text) = run(&["convert", "warm", "F"]);
+    assert_eq!(code, 2);
+    assert!(text.contains("cannot read a temperature"), "{text}");
+}
+
+#[test]
+fn help_and_version_exit_cleanly() {
+    let (code, text) = run(&["--help"]);
+    assert_eq!(code, 0);
+    assert!(text.contains("convert"));
+    let (code, text) = run(&["--version"]);
+    assert_eq!(code, 0);
+    assert!(text.starts_with("stillwright "));
+}
+
+#[test]
+fn an_unknown_command_is_an_error() {
+    let (code, text) = run(&["distil"]);
+    assert_eq!(code, 2);
+    assert!(text.contains("error"));
+}
+
+#[test]
+fn tidy_keeps_six_figures_and_drops_trailing_zeros() {
+    assert_eq!(tidy(212.0), "212");
+    assert_eq!(tidy(14.695948), "14.6959");
+    assert_eq!(tidy(0.000123456789), "0.000123457");
+    assert_eq!(tidy(123456789.0), "123456789");
+    assert_eq!(tidy(0.0), "0");
+    assert_eq!(tidy(-0.0000001), "-0.0000001");
+}

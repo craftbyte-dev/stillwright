@@ -1,0 +1,12 @@
+[package]
+name = "stillwright"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.84"
+description = "Design calculations for distillation columns: equilibrium, flash, stage counts, trays, packing and energy"
+license = "MIT"
+publish = false
+
+[dependencies]
+clap = { version = "4.5.27", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+thiserror = "2.0.11"

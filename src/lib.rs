@@ -1,0 +1,10 @@
+//! stillwright: design calculations for distillation columns.
+//!
+//! The library holds the calculations and the command line in `cli` is a thin layer over it.
+//! Internal units: kelvin, kPa absolute, kmol/h, metres and kW (see `units`).
+
+pub mod cli;
+pub mod error;
+pub mod units;
+
+pub use error::{Error, Result};
