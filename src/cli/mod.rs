@@ -6,6 +6,7 @@ use std::io::Write;
 
 use clap::{Parser, Subcommand};
 
+use crate::component::{self, Component};
 use crate::error::{Error, Result};
 use crate::units;
 
@@ -28,6 +29,11 @@ enum Command {
         quantity: String,
         /// The unit to express it in
         unit: String,
+    },
+    /// List the components in the built in library
+    Components {
+        /// Show one component in full instead of the table
+        name: Option<String>,
     },
 }
 
@@ -56,7 +62,85 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             write_out(out, &format!("{} {}\n", tidy(value), unit))?;
             Ok(0)
         }
+        Command::Components { name } => {
+            let text = match name {
+                Some(n) => component_card(&component::find(&n)?),
+                None => component_table(&component::library()),
+            };
+            write_out(out, &text)?;
+            Ok(0)
+        }
     }
+}
+
+fn component_table(all: &[Component]) -> String {
+    let mut s = format!(
+        "{:<15} {:<8} {:>8} {:>9} {:>8} {:>8}\n",
+        "component", "formula", "M", "nbp C", "Tc C", "Pc bar"
+    );
+    for c in all {
+        s += &format!(
+            "{:<15} {:<8} {:>8.2} {:>9.1} {:>8.1} {:>8.2}\n",
+            c.name,
+            c.formula,
+            c.molar_mass,
+            c.normal_boiling_point() - units::ZERO_CELSIUS,
+            c.tc - units::ZERO_CELSIUS,
+            c.pc / 100.0
+        );
+    }
+    s
+}
+
+fn component_card(c: &Component) -> String {
+    let a = &c.antoine;
+    let rows = [
+        ("formula", c.formula.clone()),
+        ("molar mass", format!("{} kg/kmol", tidy(c.molar_mass))),
+        (
+            "normal boiling point",
+            format!("{:.2} C", c.normal_boiling_point() - units::ZERO_CELSIUS),
+        ),
+        (
+            "Antoine (mmHg, C)",
+            format!(
+                "A {} B {} C {}, fitted {} to {} C",
+                a.a, a.b, a.c, a.t_min, a.t_max
+            ),
+        ),
+        (
+            "critical point",
+            format!(
+                "{:.2} C, {} bar",
+                c.tc - units::ZERO_CELSIUS,
+                tidy(c.pc / 100.0)
+            ),
+        ),
+        ("acentric factor", tidy(c.omega)),
+        (
+            "heat of vaporisation",
+            format!("{} kJ/mol at the nbp", tidy(c.hvap / 1000.0)),
+        ),
+        (
+            "heat capacity",
+            format!(
+                "{} liquid, {} ideal gas J/(mol K)",
+                tidy(c.cp_liquid),
+                tidy(c.cp_vapour)
+            ),
+        ),
+        ("liquid density", format!("{} kg/m3", tidy(c.density))),
+        ("liquid viscosity", format!("{} mPa s", tidy(c.viscosity))),
+        (
+            "surface tension",
+            format!("{} mN/m", tidy(c.surface_tension)),
+        ),
+    ];
+    let mut s = format!("{}\n", c.name);
+    for (k, v) in rows {
+        s += &format!("  {k:<22} {v}\n");
+    }
+    s
 }
 
 /// Write text to the output, turning a broken pipe into an error rather than a panic.

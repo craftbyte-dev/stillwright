@@ -45,3 +45,17 @@ fn tidy_keeps_six_figures_and_drops_trailing_zeros() {
     assert_eq!(tidy(0.0), "0");
     assert_eq!(tidy(-0.0000001), "-0.0000001");
 }
+
+#[test]
+fn components_lists_the_library_and_shows_one_card() {
+    let (code, text) = run(&["components"]);
+    assert_eq!(code, 0);
+    assert!(text.lines().count() > 25);
+    assert!(text.contains("toluene"));
+    let (code, text) = run(&["components", "ipa"]);
+    assert_eq!(code, 0);
+    assert!(text.starts_with("isopropanol\n"), "{text}");
+    assert!(text.contains("normal boiling point"));
+    let (code, _) = run(&["components", "kryptonite"]);
+    assert_eq!(code, 2);
+}
