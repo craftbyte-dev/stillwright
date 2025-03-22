@@ -6,6 +6,8 @@
 pub mod cli;
 pub mod component;
 pub mod error;
+pub mod numeric;
 pub mod units;
+pub mod vle;
 
 pub use error::{Error, Result};

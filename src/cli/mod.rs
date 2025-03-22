@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use crate::component::{self, Component};
 use crate::error::{Error, Result};
 use crate::units;
+use crate::vle::Mixture;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -35,6 +36,36 @@ enum Command {
         /// Show one component in full instead of the table
         name: Option<String>,
     },
+    /// Bubble point of a liquid, as in: bubble benzene=0.4 toluene=0.6 --pressure 1atm
+    Bubble(PointArgs),
+    /// Dew point of a vapour, given the same way as a bubble point
+    Dew(PointArgs),
+    /// The T-x-y table of a binary at one pressure
+    Vle {
+        /// The lighter component, whose fractions are printed
+        light: String,
+        /// The heavier component
+        heavy: String,
+        /// Column pressure
+        #[arg(long, short, default_value = "1 atm")]
+        pressure: String,
+        /// How many liquid fractions from 0 to 1
+        #[arg(long, default_value_t = 11)]
+        points: usize,
+    },
+}
+
+#[derive(clap::Args, Debug)]
+struct PointArgs {
+    /// Components and fractions, as name=fraction; fractions are scaled to sum to one
+    #[arg(required = true)]
+    mixture: Vec<String>,
+    /// Find the temperature at this pressure
+    #[arg(long, short, conflicts_with = "temperature")]
+    pressure: Option<String>,
+    /// Find the pressure at this temperature
+    #[arg(long, short)]
+    temperature: Option<String>,
 }
 
 /// Run the command line on `args` (program name first) and write the answer to `out`.
@@ -60,6 +91,38 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Convert { quantity, unit } => {
             let value = units::convert(&quantity, &unit)?;
             write_out(out, &format!("{} {}\n", tidy(value), unit))?;
+            Ok(0)
+        }
+        Command::Bubble(args) => point(&args, true, out),
+        Command::Dew(args) => point(&args, false, out),
+        Command::Vle {
+            light,
+            heavy,
+            pressure,
+            points,
+        } => {
+            let mix = Mixture::ideal(component::find_all(&[&light, &heavy])?);
+            let p = units::pressure(&pressure)?;
+            let mut s = format!(
+                "{} and {} at {} kPa\n{:>8} {:>8} {:>9} {:>8}\n",
+                mix.components[0].name,
+                mix.components[1].name,
+                tidy(p),
+                "x",
+                "y",
+                "T C",
+                "alpha"
+            );
+            for e in mix.txy(p, points)? {
+                s += &format!(
+                    "{:>8.4} {:>8.4} {:>9.2} {:>8.3}\n",
+                    e.x[0],
+                    e.y[0],
+                    e.t - units::ZERO_CELSIUS,
+                    mix.alpha(0, 1, &e.x, e.t, e.p)
+                );
+            }
+            write_out(out, &s)?;
             Ok(0)
         }
         Command::Components { name } => {
@@ -166,4 +229,53 @@ pub fn tidy(v: f64) -> String {
     } else {
         s
     }
+}
+
+/// Read "name=fraction" items into the components and the fractions, in the order given.
+pub fn parse_mixture(items: &[String]) -> Result<(Vec<Component>, Vec<f64>)> {
+    let mut names = Vec::new();
+    let mut fractions = Vec::new();
+    for item in items {
+        let (name, value) = item.rsplit_once('=').ok_or_else(|| Error::Parse {
+            what: "a component and fraction (name=fraction)",
+            text: item.clone(),
+        })?;
+        let v: f64 = value.trim().parse().map_err(|_| Error::Parse {
+            what: "a fraction",
+            text: value.to_string(),
+        })?;
+        names.push(name.trim().to_string());
+        fractions.push(v);
+    }
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    Ok((
+        component::find_all(&refs)?,
+        crate::numeric::normalise(&fractions)?,
+    ))
+}
+
+fn point(args: &PointArgs, bubble: bool, out: &mut dyn Write) -> Result<u8> {
+    let (comps, z) = parse_mixture(&args.mixture)?;
+    let mix = Mixture::ideal(comps);
+    let e = match (&args.pressure, &args.temperature, bubble) {
+        (_, Some(t), true) => mix.bubble_p(&z, units::temperature(t)?)?,
+        (_, Some(t), false) => mix.dew_p(&z, units::temperature(t)?)?,
+        (p, None, true) => mix.bubble_t(&z, units::pressure(p.as_deref().unwrap_or("1 atm"))?)?,
+        (p, None, false) => mix.dew_t(&z, units::pressure(p.as_deref().unwrap_or("1 atm"))?)?,
+    };
+    let mut s = format!(
+        "{} point {:.2} C at {} kPa\n{:<15} {:>8} {:>8} {:>8}\n",
+        if bubble { "bubble" } else { "dew" },
+        e.t - units::ZERO_CELSIUS,
+        tidy(e.p),
+        "component",
+        "x",
+        "y",
+        "K"
+    );
+    for ((c, (x, y)), k) in mix.components.iter().zip(e.x.iter().zip(&e.y)).zip(e.k()) {
+        s += &format!("{:<15} {:>8.4} {:>8.4} {:>8.4}\n", c.name, x, y, k);
+    }
+    write_out(out, &s)?;
+    Ok(0)
 }

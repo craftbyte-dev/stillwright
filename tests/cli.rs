@@ -59,3 +59,38 @@ fn components_lists_the_library_and_shows_one_card() {
     let (code, _) = run(&["components", "kryptonite"]);
     assert_eq!(code, 2);
 }
+
+#[test]
+fn bubble_and_dew_print_the_point_and_the_phases() {
+    let (code, text) = run(&[
+        "bubble",
+        "benzene=0.5",
+        "toluene=0.5",
+        "--pressure",
+        "1 atm",
+    ]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with("bubble point 92."), "{text}");
+    assert!(text.contains("benzene"));
+    let (code, text) = run(&["dew", "benzene=1", "toluene=1", "-t", "100 C"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with("dew point 100.00 C at "), "{text}");
+}
+
+#[test]
+fn a_mixture_item_without_a_fraction_is_an_error() {
+    let (code, text) = run(&["bubble", "benzene", "toluene=0.5"]);
+    assert_eq!(code, 2);
+    assert!(text.contains("name=fraction"), "{text}");
+    let (code, text) = run(&["bubble", "benzene=half", "toluene=0.5"]);
+    assert_eq!(code, 2);
+    assert!(text.contains("a fraction"), "{text}");
+}
+
+#[test]
+fn vle_prints_one_row_per_point() {
+    let (code, text) = run(&["vle", "benzene", "toluene", "--points", "5"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(text.lines().count(), 7, "{text}");
+    assert!(text.lines().last().unwrap().contains("1.0000"));
+}
