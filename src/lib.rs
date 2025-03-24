@@ -3,6 +3,7 @@
 //! The library holds the calculations and the command line in `cli` is a thin layer over it.
 //! Internal units: kelvin, kPa absolute, kmol/h, metres and kW (see `units`).
 
+pub mod activity;
 pub mod cli;
 pub mod component;
 pub mod error;

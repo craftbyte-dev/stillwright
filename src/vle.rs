@@ -3,6 +3,7 @@
 //! The vapour is an ideal gas and the liquid follows Raoult's law, corrected by an activity
 //! coefficient where the mixture is not ideal: y P = x gamma Psat.
 
+use crate::activity::{self, Activity};
 use crate::component::Component;
 use crate::error::{Error, Result};
 use crate::numeric::{brent, normalise};
@@ -11,6 +12,7 @@ use crate::numeric::{brent, normalise};
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mixture {
     pub components: Vec<Component>,
+    pub activity: Activity,
 }
 
 /// A point of equilibrium: temperature, pressure and the two phase compositions.
@@ -40,7 +42,31 @@ const TOL_T: f64 = 1e-9;
 impl Mixture {
     /// An ideal mixture of the given components.
     pub fn ideal(components: Vec<Component>) -> Self {
-        Mixture { components }
+        Mixture {
+            components,
+            activity: Activity::Ideal,
+        }
+    }
+
+    /// A mixture with the given activity model, checked against the number of components.
+    pub fn new(components: Vec<Component>, activity: Activity) -> Result<Self> {
+        activity.validate(components.len())?;
+        Ok(Mixture {
+            components,
+            activity,
+        })
+    }
+
+    /// A mixture using the built in model for a known binary pair, else an ideal one.
+    pub fn with_builtin(components: Vec<Component>) -> Self {
+        let model = match components.as_slice() {
+            [a, b] => activity::builtin(&a.name, &b.name),
+            _ => None,
+        };
+        Mixture {
+            components,
+            activity: model.unwrap_or(Activity::Ideal),
+        }
     }
 
     /// The number of components.
@@ -59,8 +85,8 @@ impl Mixture {
     }
 
     /// Activity coefficients of the liquid at composition `x` and `t` kelvin.
-    pub fn gamma(&self, x: &[f64], _t: f64) -> Vec<f64> {
-        vec![1.0; x.len()]
+    pub fn gamma(&self, x: &[f64], t: f64) -> Vec<f64> {
+        self.activity.gamma(&self.components, x, t)
     }
 
     /// K values y/x at the liquid composition `x`, `t` kelvin and `p` kPa.

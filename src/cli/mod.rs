@@ -52,6 +52,9 @@ enum Command {
         /// How many liquid fractions from 0 to 1
         #[arg(long, default_value_t = 11)]
         points: usize,
+        /// Use Raoult's law even for a pair with a built in model
+        #[arg(long)]
+        ideal: bool,
     },
 }
 
@@ -66,6 +69,9 @@ struct PointArgs {
     /// Find the pressure at this temperature
     #[arg(long, short)]
     temperature: Option<String>,
+    /// Use Raoult's law even for a pair with a built in model
+    #[arg(long)]
+    ideal: bool,
 }
 
 /// Run the command line on `args` (program name first) and write the answer to `out`.
@@ -100,14 +106,16 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             heavy,
             pressure,
             points,
+            ideal,
         } => {
-            let mix = Mixture::ideal(component::find_all(&[&light, &heavy])?);
+            let mix = mixture(component::find_all(&[&light, &heavy])?, ideal);
             let p = units::pressure(&pressure)?;
             let mut s = format!(
-                "{} and {} at {} kPa\n{:>8} {:>8} {:>9} {:>8}\n",
+                "{} and {} at {} kPa, {} liquid\n{:>8} {:>8} {:>9} {:>8}\n",
                 mix.components[0].name,
                 mix.components[1].name,
                 tidy(p),
+                mix.activity.name(),
                 "x",
                 "y",
                 "T C",
@@ -256,7 +264,7 @@ pub fn parse_mixture(items: &[String]) -> Result<(Vec<Component>, Vec<f64>)> {
 
 fn point(args: &PointArgs, bubble: bool, out: &mut dyn Write) -> Result<u8> {
     let (comps, z) = parse_mixture(&args.mixture)?;
-    let mix = Mixture::ideal(comps);
+    let mix = mixture(comps, args.ideal);
     let e = match (&args.pressure, &args.temperature, bubble) {
         (_, Some(t), true) => mix.bubble_p(&z, units::temperature(t)?)?,
         (_, Some(t), false) => mix.dew_p(&z, units::temperature(t)?)?,
@@ -278,4 +286,13 @@ fn point(args: &PointArgs, bubble: bool, out: &mut dyn Write) -> Result<u8> {
     }
     write_out(out, &s)?;
     Ok(0)
+}
+
+/// The mixture of the given components, with the built in model unless told to be ideal.
+fn mixture(comps: Vec<Component>, ideal: bool) -> Mixture {
+    if ideal {
+        Mixture::ideal(comps)
+    } else {
+        Mixture::with_builtin(comps)
+    }
 }
