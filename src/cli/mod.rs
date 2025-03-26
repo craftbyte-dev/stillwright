@@ -6,6 +6,7 @@ use std::io::Write;
 
 use clap::{Parser, Subcommand};
 
+use crate::azeotrope;
 use crate::component::{self, Component};
 use crate::error::{Error, Result};
 use crate::units;
@@ -55,6 +56,14 @@ enum Command {
         /// Use Raoult's law even for a pair with a built in model
         #[arg(long)]
         ideal: bool,
+    },
+    /// Azeotropes of a binary, at one or more pressures
+    Azeotrope {
+        first: String,
+        second: String,
+        /// Pressures to look at, separated by commas
+        #[arg(long, short, default_value = "1 atm", value_delimiter = ',')]
+        pressure: Vec<String>,
     },
 }
 
@@ -129,6 +138,38 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                     e.t - units::ZERO_CELSIUS,
                     mix.alpha(0, 1, &e.x, e.t, e.p)
                 );
+            }
+            write_out(out, &s)?;
+            Ok(0)
+        }
+        Command::Azeotrope {
+            first,
+            second,
+            pressure,
+        } => {
+            let mix = Mixture::with_builtin(component::find_all(&[&first, &second])?);
+            let (a, b) = (&mix.components[0].name, &mix.components[1].name);
+            let mut s = format!("{a} and {b}, {} liquid\n", mix.activity.name());
+            for text in &pressure {
+                let p = units::pressure(text)?;
+                let found = azeotrope::find(&mix, p)?;
+                if found.is_empty() {
+                    let (alpha, x) = azeotrope::tightest(&mix, p)?;
+                    s += &format!(
+                        "{} kPa: no azeotrope; the volatility is tightest at {alpha:.3} near x {x:.3}{}\n",
+                        tidy(p),
+                        if azeotrope::is_pinched(alpha) { ", a pinch" } else { "" }
+                    );
+                }
+                for z in found {
+                    s += &format!(
+                        "{} kPa: {} azeotrope at {:.4} {a}, {:.2} C\n",
+                        tidy(p),
+                        z.kind.describe(),
+                        z.x,
+                        z.t - units::ZERO_CELSIUS
+                    );
+                }
             }
             write_out(out, &s)?;
             Ok(0)

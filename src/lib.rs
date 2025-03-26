@@ -4,6 +4,7 @@
 //! Internal units: kelvin, kPa absolute, kmol/h, metres and kW (see `units`).
 
 pub mod activity;
+pub mod azeotrope;
 pub mod cli;
 pub mod component;
 pub mod error;

@@ -94,3 +94,22 @@ fn vle_prints_one_row_per_point() {
     assert_eq!(text.lines().count(), 7, "{text}");
     assert!(text.lines().last().unwrap().contains("1.0000"));
 }
+
+#[test]
+fn azeotrope_reports_each_pressure() {
+    let (code, text) = run(&["azeotrope", "ethanol", "water", "-p", "50 kPa,1 atm"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(text.lines().count(), 3, "{text}");
+    assert!(text.contains("minimum boiling azeotrope at 0.9"), "{text}");
+    let (code, text) = run(&["azeotrope", "benzene", "toluene"]);
+    assert_eq!(code, 0);
+    assert!(text.contains("no azeotrope"), "{text}");
+}
+
+#[test]
+fn vle_names_the_liquid_model() {
+    let (_, text) = run(&["vle", "ethanol", "water", "--points", "3"]);
+    assert!(text.contains("van Laar liquid"), "{text}");
+    let (_, text) = run(&["vle", "ethanol", "water", "--points", "3", "--ideal"]);
+    assert!(text.contains("ideal liquid"), "{text}");
+}
