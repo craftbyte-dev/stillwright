@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use crate::azeotrope;
 use crate::component::{self, Component};
 use crate::error::{Error, Result};
+use crate::flash;
 use crate::units;
 use crate::vle::Mixture;
 
@@ -64,6 +65,24 @@ enum Command {
         /// Pressures to look at, separated by commas
         #[arg(long, short, default_value = "1 atm", value_delimiter = ',')]
         pressure: Vec<String>,
+    },
+    /// Flash a feed at a temperature, or to a vapour fraction, at one pressure
+    Flash {
+        /// Components and fractions, as name=fraction
+        #[arg(required = true)]
+        feed: Vec<String>,
+        /// Flash pressure
+        #[arg(long, short, default_value = "1 atm")]
+        pressure: String,
+        /// Flash temperature
+        #[arg(long, short, required_unless_present = "fraction")]
+        temperature: Option<String>,
+        /// Vapour fraction to reach instead of a temperature
+        #[arg(long, short, conflicts_with = "temperature")]
+        fraction: Option<f64>,
+        /// Use Raoult's law even for a pair with a built in model
+        #[arg(long)]
+        ideal: bool,
     },
 }
 
@@ -170,6 +189,41 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                         z.t - units::ZERO_CELSIUS
                     );
                 }
+            }
+            write_out(out, &s)?;
+            Ok(0)
+        }
+        Command::Flash {
+            feed,
+            pressure,
+            temperature,
+            fraction,
+            ideal,
+        } => {
+            let (comps, z) = parse_mixture(&feed)?;
+            let mix = mixture(comps, ideal);
+            let p = units::pressure(&pressure)?;
+            let f = match (temperature, fraction) {
+                (Some(t), _) => flash::isothermal(&mix, &z, units::temperature(&t)?, p)?,
+                (None, Some(beta)) => flash::at_fraction(&mix, &z, beta, p)?,
+                (None, None) => unreachable!("clap requires one of them"),
+            };
+            let mut s = format!(
+                "{} at {:.2} C and {} kPa, vapour fraction {:.4}\n{:<15} {:>8} {:>8} {:>8}\n",
+                f.phase.describe(),
+                f.t - units::ZERO_CELSIUS,
+                tidy(f.p),
+                f.vapour_fraction,
+                "component",
+                "feed",
+                "liquid",
+                "vapour"
+            );
+            for (i, c) in mix.components.iter().enumerate() {
+                s += &format!(
+                    "{:<15} {:>8.4} {:>8.4} {:>8.4}\n",
+                    c.name, z[i], f.x[i], f.y[i]
+                );
             }
             write_out(out, &s)?;
             Ok(0)

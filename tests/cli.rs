@@ -113,3 +113,24 @@ fn vle_names_the_liquid_model() {
     let (_, text) = run(&["vle", "ethanol", "water", "--points", "3", "--ideal"]);
     assert!(text.contains("ideal liquid"), "{text}");
 }
+
+#[test]
+fn flash_prints_the_phases() {
+    let args = [
+        "flash",
+        "pentane=0.3",
+        "hexane=0.4",
+        "heptane=0.3",
+        "-t",
+        "72 C",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with("two phase at 72.00 C"), "{text}");
+    assert_eq!(text.lines().count(), 5);
+    let (code, text) = run(&["flash", "benzene=1", "toluene=1", "--fraction", "0.5"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("vapour fraction 0.5000"), "{text}");
+    let (code, _) = run(&["flash", "benzene=1", "toluene=1"]);
+    assert_eq!(code, 2);
+}
