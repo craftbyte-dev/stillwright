@@ -10,6 +10,7 @@ use crate::azeotrope;
 use crate::component::{self, Component};
 use crate::error::{Error, Result};
 use crate::flash;
+use crate::thermo;
 use crate::units;
 use crate::vle::Mixture;
 
@@ -80,6 +81,24 @@ enum Command {
         /// Vapour fraction to reach instead of a temperature
         #[arg(long, short, conflicts_with = "temperature")]
         fraction: Option<f64>,
+        /// Treat the temperature as upstream of a valve at this pressure and flash across it
+        #[arg(long, requires = "temperature")]
+        from: Option<String>,
+        /// Use Raoult's law even for a pair with a built in model
+        #[arg(long)]
+        ideal: bool,
+    },
+    /// The bubble and dew points and q value of a feed at the column pressure
+    Feed {
+        /// Components and fractions, as name=fraction
+        #[arg(required = true)]
+        feed: Vec<String>,
+        /// Column pressure
+        #[arg(long, short, default_value = "1 atm")]
+        pressure: String,
+        /// Feed temperature; a saturated liquid if left out
+        #[arg(long, short)]
+        temperature: Option<String>,
         /// Use Raoult's law even for a pair with a built in model
         #[arg(long)]
         ideal: bool,
@@ -198,12 +217,18 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             pressure,
             temperature,
             fraction,
+            from,
             ideal,
         } => {
             let (comps, z) = parse_mixture(&feed)?;
             let mix = mixture(comps, ideal);
             let p = units::pressure(&pressure)?;
             let f = match (temperature, fraction) {
+                (Some(t), _) if from.is_some() => {
+                    let upstream = units::pressure(from.as_deref().unwrap_or_default())?;
+                    let h = thermo::feed(&mix, &z, units::temperature(&t)?, upstream)?;
+                    thermo::adiabatic(&mix, &z, h, p)?
+                }
                 (Some(t), _) => flash::isothermal(&mix, &z, units::temperature(&t)?, p)?,
                 (None, Some(beta)) => flash::at_fraction(&mix, &z, beta, p)?,
                 (None, None) => unreachable!("clap requires one of them"),
@@ -225,6 +250,34 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                     c.name, z[i], f.x[i], f.y[i]
                 );
             }
+            write_out(out, &s)?;
+            Ok(0)
+        }
+        Command::Feed {
+            feed,
+            pressure,
+            temperature,
+            ideal,
+        } => {
+            let (comps, z) = parse_mixture(&feed)?;
+            let mix = mixture(comps, ideal);
+            let p = units::pressure(&pressure)?;
+            let bubble = mix.bubble_t(&z, p)?;
+            let dew = mix.dew_t(&z, p)?;
+            let state = match temperature {
+                Some(t) => thermo::FeedState::Temperature(units::temperature(&t)?),
+                None => thermo::FeedState::Q(1.0),
+            };
+            let q = thermo::q_value(&mix, &z, p, state)?;
+            let c = |t: f64| t - units::ZERO_CELSIUS;
+            let s = format!(
+                "bubble point {:.2} C, dew point {:.2} C at {} kPa\nq {:.4} ({})\n",
+                c(bubble.t),
+                c(dew.t),
+                tidy(p),
+                q,
+                describe_q(q)
+            );
             write_out(out, &s)?;
             Ok(0)
         }
@@ -389,5 +442,21 @@ fn mixture(comps: Vec<Component>, ideal: bool) -> Mixture {
         Mixture::ideal(comps)
     } else {
         Mixture::with_builtin(comps)
+    }
+}
+
+/// Words for a q value.
+pub fn describe_q(q: f64) -> &'static str {
+    const EPS: f64 = 1e-6;
+    if q > 1.0 + EPS {
+        "subcooled liquid"
+    } else if q >= 1.0 - EPS {
+        "saturated liquid"
+    } else if q > EPS {
+        "part vaporised"
+    } else if q >= -EPS {
+        "saturated vapour"
+    } else {
+        "superheated vapour"
     }
 }

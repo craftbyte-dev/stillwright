@@ -134,3 +134,38 @@ fn flash_prints_the_phases() {
     let (code, _) = run(&["flash", "benzene=1", "toluene=1"]);
     assert_eq!(code, 2);
 }
+
+#[test]
+fn feed_prints_the_points_and_q() {
+    let (code, text) = run(&["feed", "benzene=0.4", "toluene=0.6", "-t", "60 C"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("subcooled liquid"), "{text}");
+    let (_, text) = run(&["feed", "benzene=0.4", "toluene=0.6"]);
+    assert!(text.contains("q 1.0000 (saturated liquid)"), "{text}");
+}
+
+#[test]
+fn flash_from_a_higher_pressure_crosses_a_valve() {
+    let args = [
+        "flash",
+        "benzene=0.4",
+        "toluene=0.6",
+        "-t",
+        "127 C",
+        "--from",
+        "4 bar",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with("two phase"), "{text}");
+}
+
+#[test]
+fn every_q_has_words() {
+    use stillwright::cli::describe_q;
+    assert_eq!(describe_q(1.2), "subcooled liquid");
+    assert_eq!(describe_q(1.0), "saturated liquid");
+    assert_eq!(describe_q(0.5), "part vaporised");
+    assert_eq!(describe_q(0.0), "saturated vapour");
+    assert_eq!(describe_q(-0.2), "superheated vapour");
+}

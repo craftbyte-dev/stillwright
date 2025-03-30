@@ -10,6 +10,7 @@ pub mod component;
 pub mod error;
 pub mod flash;
 pub mod numeric;
+pub mod thermo;
 pub mod units;
 pub mod vle;
 
