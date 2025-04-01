@@ -9,6 +9,7 @@ pub mod cli;
 pub mod component;
 pub mod error;
 pub mod flash;
+pub mod mccabe;
 pub mod numeric;
 pub mod thermo;
 pub mod units;
