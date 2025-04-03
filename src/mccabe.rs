@@ -217,3 +217,131 @@ pub fn design(curve: &Curve, spec: &Spec) -> Result<Design> {
         "no design within {STAGE_LIMIT} stages: the operating lines pinch the equilibrium curve"
     )))
 }
+
+/// Where the q line through (zf, zf) meets the equilibrium curve.
+pub fn q_pinch(curve: &Curve, zf: f64, q: f64) -> Result<(f64, f64)> {
+    if (q - 1.0).abs() < 1e-12 {
+        return Ok((zf, curve.y(zf)?));
+    }
+    let line = |x: f64| (q * x - zf) / (q - 1.0);
+    let gap = |x: f64| curve.y(x).unwrap_or(f64::NAN) - line(x);
+    let x = if q > 1.0 {
+        brent("q line pinch", gap, zf, 1.0, 1e-12)?
+    } else {
+        brent("q line pinch", gap, 0.0, zf, 1e-12)?
+    };
+    Ok((x, curve.y(x)?))
+}
+
+/// The minimum reflux ratio and the point that sets it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Minimum {
+    pub reflux: f64,
+    /// The point of the equilibrium curve the operating line touches.
+    pub pinch: (f64, f64),
+    /// True when the touch is a tangent away from the q line.
+    pub tangent: bool,
+}
+
+/// Search `[a, b]` on a grid and then by golden section for the largest value of `f`.
+fn argmax(f: impl Fn(f64) -> f64, a: f64, b: f64) -> (f64, f64) {
+    const GRID: usize = 200;
+    let mut best = (a, f(a));
+    for i in 1..=GRID {
+        let x = a + (b - a) * i as f64 / GRID as f64;
+        let v = f(x);
+        if v > best.1 {
+            best = (x, v);
+        }
+    }
+    let h = (b - a) / GRID as f64;
+    let (mut lo, mut hi) = ((best.0 - h).max(a), (best.0 + h).min(b));
+    let g = 0.5 * (5f64.sqrt() - 1.0);
+    for _ in 0..60 {
+        let c = hi - g * (hi - lo);
+        let d = lo + g * (hi - lo);
+        if f(c) > f(d) {
+            hi = d;
+        } else {
+            lo = c;
+        }
+    }
+    let x = 0.5 * (lo + hi);
+    let v = f(x);
+    if v > best.1 {
+        (x, v)
+    } else {
+        best
+    }
+}
+
+/// The minimum reflux ratio: the least slope of the rectifying line, through (xd, xd), that
+/// keeps both operating lines below the equilibrium curve, found by pinching at the q line
+/// and checking for a tangent pinch on either side of it.
+pub fn minimum_reflux(curve: &Curve, zf: f64, q: f64, xd: f64, xb: f64) -> Result<Minimum> {
+    let (xq, yq) = q_pinch(curve, zf, q)?;
+    if yq <= xq {
+        return Err(Error::spec(
+            "the equilibrium curve is at or below the diagonal where the feed enters",
+        ));
+    }
+    let slope_r = |x: f64| (xd - curve.y(x).unwrap_or(f64::NAN)) / (xd - x);
+    let (xr, s) = argmax(slope_r, xq, xd - 1e-6 * (xd - xq));
+    let at_q = slope_r(xq);
+    let mut best = Minimum {
+        reflux: s / (1.0 - s),
+        pinch: (xr, curve.y(xr)?),
+        tangent: s > at_q * (1.0 + 1e-9) + 1e-12,
+    };
+    // the stripping line from (xb, xb) has its slope limited by the steepest chord below
+    let slope_s = |x: f64| -(curve.y(x).unwrap_or(f64::NAN) - xb) / (x - xb);
+    let (xs, neg_m) = argmax(slope_s, xb + 1e-6 * (xq - xb), xq);
+    let m = -neg_m;
+    let chord_q = (yq - xb) / (xq - xb);
+    if m < chord_q * (1.0 - 1e-9) {
+        // the stripping line of slope m meets the q line at P below the pinch
+        let (px, py) = if (q - 1.0).abs() < 1e-12 {
+            (zf, xb + m * (zf - xb))
+        } else {
+            let qm = q / (q - 1.0);
+            let x = (xb - m * xb + zf / (q - 1.0)) / (qm - m);
+            (x, xb + m * (x - xb))
+        };
+        let sp = (xd - py) / (xd - px);
+        let r = sp / (1.0 - sp);
+        if r > best.reflux {
+            best = Minimum {
+                reflux: r,
+                pinch: (xs, curve.y(xs)?),
+                tangent: true,
+            };
+        }
+    }
+    Ok(best)
+}
+
+/// Stages at total reflux, stepping between the diagonal and the equilibrium curve; returns
+/// the fractional count (reboiler included) and the steps.
+pub fn minimum_stages(curve: &Curve, xd: f64, xb: f64) -> Result<(f64, Vec<(f64, f64)>)> {
+    let mut steps = Vec::new();
+    let mut y = xd;
+    let mut last_x = xd;
+    for n in 1..=STAGE_LIMIT {
+        let x = curve.x(y)?;
+        if x >= y {
+            return Err(Error::spec(format!(
+                "the equilibrium curve meets the diagonal at {y:.4}: the distillate lies beyond an azeotrope"
+            )));
+        }
+        steps.push((x, y));
+        if x <= xb {
+            return Ok(((n - 1) as f64 + (last_x - xb) / (last_x - x), steps));
+        }
+        last_x = x;
+        y = x;
+    }
+    Err(Error::NoConvergence {
+        what: "stepping at total reflux",
+        iterations: STAGE_LIMIT,
+    })
+}

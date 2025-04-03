@@ -10,6 +10,7 @@ use crate::azeotrope;
 use crate::component::{self, Component};
 use crate::error::{Error, Result};
 use crate::flash;
+use crate::mccabe;
 use crate::thermo;
 use crate::units;
 use crate::vle::Mixture;
@@ -103,6 +104,49 @@ enum Command {
         #[arg(long)]
         ideal: bool,
     },
+    /// McCabe Thiele stages for a binary column
+    Mccabe(McCabeArgs),
+}
+
+#[derive(clap::Args, Debug)]
+struct McCabeArgs {
+    /// The lighter component
+    light: String,
+    /// The heavier component
+    heavy: String,
+    /// Feed fraction of the lighter component
+    #[arg(long)]
+    zf: f64,
+    /// Distillate fraction of the lighter component
+    #[arg(long)]
+    xd: f64,
+    /// Bottoms fraction of the lighter component
+    #[arg(long)]
+    xb: f64,
+    /// Reflux ratio L/D, or a multiple of the minimum written with an x, as in 1.3x
+    #[arg(long, short, default_value = "1.3x")]
+    reflux: String,
+    /// Feed flow
+    #[arg(long, default_value = "100 kmol/h")]
+    feed: String,
+    /// Feed q value; a saturated liquid if neither this nor a feed temperature is given
+    #[arg(long, conflicts_with = "feed_temperature")]
+    q: Option<f64>,
+    /// Feed temperature at the column pressure
+    #[arg(long)]
+    feed_temperature: Option<String>,
+    /// Column pressure
+    #[arg(long, short, default_value = "1 atm")]
+    pressure: String,
+    /// Murphree vapour efficiency of every stage
+    #[arg(long, default_value_t = 1.0)]
+    murphree: f64,
+    /// Print every stage
+    #[arg(long)]
+    steps: bool,
+    /// Use Raoult's law even for a pair with a built in model
+    #[arg(long)]
+    ideal: bool,
 }
 
 #[derive(clap::Args, Debug)]
@@ -281,6 +325,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             write_out(out, &s)?;
             Ok(0)
         }
+        Command::Mccabe(args) => mccabe_command(&args, out),
         Command::Components { name } => {
             let text = match name {
                 Some(n) => component_card(&component::find(&n)?),
@@ -459,4 +504,115 @@ pub fn describe_q(q: f64) -> &'static str {
     } else {
         "superheated vapour"
     }
+}
+
+/// How a reflux ratio was asked for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reflux {
+    /// L/D itself.
+    Ratio(f64),
+    /// A multiple of the minimum.
+    TimesMinimum(f64),
+}
+
+/// Read "2.5" as a ratio and "1.3x" as a multiple of the minimum.
+pub fn parse_reflux(text: &str) -> Result<Reflux> {
+    let t = text.trim();
+    let bad = || Error::Parse {
+        what: "a reflux ratio",
+        text: text.to_string(),
+    };
+    let (num, times) = match t.strip_suffix(['x', 'X']) {
+        Some(n) => (n.trim(), true),
+        None => (t, false),
+    };
+    let v: f64 = num.parse().map_err(|_| bad())?;
+    if !(v.is_finite() && v > 0.0) {
+        return Err(bad());
+    }
+    Ok(if times {
+        Reflux::TimesMinimum(v)
+    } else {
+        Reflux::Ratio(v)
+    })
+}
+
+fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
+    let mix = mixture(
+        component::find_all(&[&args.light, &args.heavy])?,
+        args.ideal,
+    );
+    let p = units::pressure(&args.pressure)?;
+    let curve = mccabe::Curve { mix: &mix, p };
+    let z = [args.zf, 1.0 - args.zf];
+    let q = match (&args.q, &args.feed_temperature) {
+        (Some(q), _) => *q,
+        (None, Some(t)) => thermo::q_value(
+            &mix,
+            &z,
+            p,
+            thermo::FeedState::Temperature(units::temperature(t)?),
+        )?,
+        (None, None) => 1.0,
+    };
+    let min = mccabe::minimum_reflux(&curve, args.zf, q, args.xd, args.xb)?;
+    let reflux = match parse_reflux(&args.reflux)? {
+        Reflux::Ratio(r) => r,
+        Reflux::TimesMinimum(k) => k * min.reflux,
+    };
+    let spec = mccabe::Spec {
+        feed: units::molar_flow(&args.feed)?,
+        zf: args.zf,
+        q,
+        xd: args.xd,
+        xb: args.xb,
+        reflux,
+        murphree: args.murphree,
+    };
+    let (nmin, _) = mccabe::minimum_stages(&curve, args.xd, args.xb)?;
+    let d = mccabe::design(&curve, &spec)?;
+    let (a, b) = (&mix.components[0].name, &mix.components[1].name);
+    let mut s = format!(
+        "{a} from {b} at {} kPa, {} liquid\n",
+        tidy(p),
+        mix.activity.name()
+    );
+    s += &format!("feed q {:.3} ({})\n", q, describe_q(q));
+    s += &format!(
+        "minimum reflux {:.3}{}, minimum stages {:.2}\n",
+        min.reflux,
+        if min.tangent {
+            " (a tangent pinch)"
+        } else {
+            ""
+        },
+        nmin
+    );
+    s += &format!(
+        "reflux {:.3} ({:.2} times the minimum), boilup {:.3}\n",
+        d.reflux,
+        d.reflux / min.reflux,
+        d.boilup
+    );
+    s += &format!(
+        "stages {:.2} with the reboiler, feed on stage {} from the top\n",
+        d.stages, d.feed_stage
+    );
+    s += &format!(
+        "distillate {} and bottoms {} kmol/h; above the feed L {} V {}, below L {} V {}\n",
+        tidy(d.d),
+        tidy(d.b),
+        tidy(d.l),
+        tidy(d.v),
+        tidy(d.l_strip),
+        tidy(d.v_strip)
+    );
+    if args.steps {
+        s += &format!("{:>6} {:>8} {:>8}\n", "stage", "x", "y");
+        for (i, (x, y)) in d.steps.iter().enumerate() {
+            s += &format!("{:>6} {:>8.4} {:>8.4}\n", i + 1, x, y);
+        }
+    }
+    write_out(out, &s)?;
+    Ok(0)
 }

@@ -202,3 +202,125 @@ fn the_ethanol_water_curve_steps_below_the_azeotrope() {
     let d = mccabe::design(&c, &s).unwrap();
     assert!(d.stages > 8.0 && d.stages < 40.0, "{}", d.stages);
 }
+
+#[test]
+fn minimum_reflux_for_a_saturated_liquid_pinches_at_the_feed() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let min = mccabe::minimum_reflux(&c, 0.5, 1.0, 0.95, 0.05).unwrap();
+    let y = c.y(0.5).unwrap();
+    close(min.reflux, (0.95 - y) / (y - 0.5), 1e-6);
+    assert!(!min.tangent);
+    close(min.pinch.0, 0.5, 1e-6);
+}
+
+#[test]
+fn just_above_the_minimum_steps_and_just_below_does_not() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let r = mccabe::minimum_reflux(&c, 0.5, 1.0, 0.95, 0.05)
+        .unwrap()
+        .reflux;
+    assert!(mccabe::design(&c, &spec(r * 1.05)).is_ok());
+    assert!(mccabe::design(&c, &spec(r * 0.98)).is_err());
+}
+
+#[test]
+fn a_vapour_feed_needs_more_reflux() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let liquid = mccabe::minimum_reflux(&c, 0.5, 1.0, 0.95, 0.05)
+        .unwrap()
+        .reflux;
+    let vapour = mccabe::minimum_reflux(&c, 0.5, 0.0, 0.95, 0.05)
+        .unwrap()
+        .reflux;
+    let cold = mccabe::minimum_reflux(&c, 0.5, 1.2, 0.95, 0.05)
+        .unwrap()
+        .reflux;
+    assert!(vapour > liquid && liquid > cold, "{vapour} {liquid} {cold}");
+}
+
+#[test]
+fn the_q_pinch_lies_on_both_the_curve_and_the_q_line() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    for q in [1.5, 0.6, 0.0, -0.3] {
+        let (x, y) = mccabe::q_pinch(&c, 0.4, q).unwrap();
+        close(c.y(x).unwrap(), y, 1e-9);
+        close((q * x - 0.4) / (q - 1.0), y, 1e-8);
+    }
+}
+
+#[test]
+fn ethanol_water_has_a_tangent_pinch_near_the_top() {
+    let m = Mixture::with_builtin(component::find_all(&["ethanol", "water"]).unwrap());
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    // at 0.8 the curve is still clear of the line; by 0.86 it bends up to touch it
+    let low = mccabe::minimum_reflux(&c, 0.1, 1.0, 0.8, 0.005).unwrap();
+    assert!(!low.tangent, "{low:?}");
+    let min = mccabe::minimum_reflux(&c, 0.1, 1.0, 0.86, 0.005).unwrap();
+    assert!(min.tangent, "{min:?}");
+    assert!(min.pinch.0 > 0.4, "{min:?}");
+    // the q line pinch alone would give a far smaller ratio
+    let (xq, yq) = mccabe::q_pinch(&c, 0.1, 1.0).unwrap();
+    assert!(min.reflux > (0.86 - yq) / (yq - xq) * 1.5);
+    // and a design just above the tangent value steps, just below does not
+    let s = Spec {
+        feed: 100.0,
+        zf: 0.1,
+        q: 1.0,
+        xd: 0.86,
+        xb: 0.005,
+        reflux: min.reflux * 1.05,
+        murphree: 1.0,
+    };
+    assert!(mccabe::design(&c, &s).is_ok());
+    let below = Spec {
+        reflux: min.reflux * 0.97,
+        ..s
+    };
+    assert!(mccabe::design(&c, &below).is_err());
+}
+
+#[test]
+fn minimum_stages_agree_with_fenske_for_a_constant_volatility() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let (n, steps) = mccabe::minimum_stages(&c, 0.95, 0.05).unwrap();
+    // alpha runs from about 2.6 at the bottom to 2.35 at the top
+    let fenske = |a: f64| (0.95f64 / 0.05 * 0.95 / 0.05).ln() / a.ln();
+    assert!(n > fenske(2.6) && n < fenske(2.35), "{n}");
+    assert_eq!(steps.len(), n.ceil() as usize);
+    let full = mccabe::design(&c, &spec(200.0)).unwrap().stages;
+    assert!((full - n).abs() < 0.1, "{full} {n}");
+}
+
+#[test]
+fn stepping_past_an_azeotrope_is_refused() {
+    let m = Mixture::with_builtin(component::find_all(&["ethanol", "water"]).unwrap());
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let e = mccabe::minimum_stages(&c, 0.95, 0.01).unwrap_err();
+    assert!(e.to_string().contains("azeotrope"), "{e}");
+}

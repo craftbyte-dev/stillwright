@@ -169,3 +169,52 @@ fn every_q_has_words() {
     assert_eq!(describe_q(0.0), "saturated vapour");
     assert_eq!(describe_q(-0.2), "superheated vapour");
 }
+
+#[test]
+fn mccabe_prints_the_design() {
+    let args = [
+        "mccabe", "benzene", "toluene", "--zf", "0.5", "--xd", "0.95", "--xb", "0.05",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("minimum reflux 1.1"), "{text}");
+    assert!(text.contains("(1.30 times the minimum)"), "{text}");
+    assert!(text.contains("feed on stage"), "{text}");
+    let mut with_steps = args.to_vec();
+    with_steps.extend(["--steps", "--reflux", "3"]);
+    let (code, text) = run(&with_steps);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("reflux 3.000"), "{text}");
+    assert!(text.lines().count() > 12, "{text}");
+}
+
+#[test]
+fn mccabe_reads_a_feed_temperature() {
+    let args = [
+        "mccabe",
+        "benzene",
+        "toluene",
+        "--zf",
+        "0.5",
+        "--xd",
+        "0.95",
+        "--xb",
+        "0.05",
+        "--feed-temperature",
+        "40 C",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("subcooled liquid"), "{text}");
+}
+
+#[test]
+fn reflux_reads_as_a_ratio_or_a_multiple() {
+    use stillwright::cli::{parse_reflux, Reflux};
+    assert_eq!(parse_reflux("2.5").unwrap(), Reflux::Ratio(2.5));
+    assert_eq!(parse_reflux("1.3x").unwrap(), Reflux::TimesMinimum(1.3));
+    assert_eq!(parse_reflux(" 1.2 X ").unwrap(), Reflux::TimesMinimum(1.2));
+    assert!(parse_reflux("lots").is_err());
+    assert!(parse_reflux("-1").is_err());
+    assert!(parse_reflux("0x").is_err());
+}
