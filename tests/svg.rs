@@ -1,0 +1,97 @@
+mod common;
+
+use stillwright::component;
+use stillwright::mccabe::{self, Curve, Spec};
+use stillwright::svg::{self, Plot};
+use stillwright::vle::Mixture;
+
+#[test]
+fn text_is_escaped() {
+    assert_eq!(
+        svg::escape("a<b & \"c\">"),
+        "a&lt;b &amp; &quot;c&quot;&gt;"
+    );
+}
+
+#[test]
+fn the_plot_maps_corners_inside_the_margins() {
+    let p = Plot::new(400.0, 300.0, (0.0, 10.0), (100.0, 200.0));
+    assert_eq!(p.at(0.0, 100.0), (56.0, 244.0));
+    assert_eq!(p.at(10.0, 200.0), (344.0, 56.0));
+}
+
+#[test]
+fn a_finished_plot_is_one_svg_document() {
+    let mut p = Plot::new(200.0, 200.0, (0.0, 1.0), (0.0, 1.0));
+    p.axes((0.5, 0.5), ("x", "y"));
+    p.line(&[(0.0, 0.0), (1.0, 1.0)], svg::INK, 1.0, true);
+    p.line(&[(0.5, 0.5)], svg::INK, 1.0, false);
+    p.dot(0.5, 0.5, svg::RED);
+    p.label(0.5, 0.5, "<mid>", svg::INK);
+    let text = p.finish("a & b");
+    assert!(text.starts_with("<svg "));
+    assert!(text.trim_end().ends_with("</svg>"));
+    assert_eq!(
+        text.matches("<polyline").count(),
+        1,
+        "a single point draws no line"
+    );
+    assert!(text.contains("stroke-dasharray"));
+    assert!(text.contains("&lt;mid&gt;"));
+    assert!(text.contains("a &amp; b"));
+}
+
+#[test]
+fn the_mccabe_diagram_draws_every_stage() {
+    let m = Mixture::ideal(component::find_all(&["benzene", "toluene"]).unwrap());
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let spec = Spec {
+        feed: 100.0,
+        zf: 0.5,
+        q: 1.0,
+        xd: 0.95,
+        xb: 0.05,
+        reflux: 2.0,
+        murphree: 1.0,
+    };
+    let d = mccabe::design(&c, &spec).unwrap();
+    let curve: Vec<(f64, f64)> = (0..=20)
+        .map(|i| {
+            let x = i as f64 / 20.0;
+            (x, c.y(x).unwrap())
+        })
+        .collect();
+    let text = svg::mccabe(&curve, &d, &spec, "benzene and toluene");
+    // diagonal, curve, q line, two operating lines and the stairs
+    assert_eq!(text.matches("<polyline").count(), 6);
+    let stairs = text
+        .lines()
+        .filter(|l| l.contains("<polyline"))
+        .last()
+        .unwrap();
+    let corners = stairs
+        .split("points=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    assert_eq!(corners.split(' ').count(), 1 + 2 * d.steps.len());
+    assert!(text.contains(">xD<") && text.contains(">zF<"));
+    // the drop under the feed stage lands on the stripping line
+    let pts: Vec<(f64, f64)> = corners
+        .split(' ')
+        .map(|c| {
+            let (a, b) = c.split_once(',').unwrap();
+            (a.parse().unwrap(), b.parse().unwrap())
+        })
+        .collect();
+    let plot = Plot::new(640.0, 640.0, (0.0, 1.0), (0.0, 1.0));
+    let (fx, _) = d.steps[d.feed_stage - 1];
+    let want = plot.at(fx, d.stripping(fx, spec.xb));
+    let got = pts[2 * d.feed_stage];
+    assert!((got.1 - want.1).abs() < 0.1, "{got:?} against {want:?}");
+}

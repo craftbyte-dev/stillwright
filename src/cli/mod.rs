@@ -11,6 +11,7 @@ use crate::component::{self, Component};
 use crate::error::{Error, Result};
 use crate::flash;
 use crate::mccabe;
+use crate::svg;
 use crate::thermo;
 use crate::units;
 use crate::vle::Mixture;
@@ -144,6 +145,9 @@ struct McCabeArgs {
     /// Print every stage
     #[arg(long)]
     steps: bool,
+    /// Draw the McCabe Thiele diagram into this SVG file
+    #[arg(long)]
+    svg: Option<std::path::PathBuf>,
     /// Use Raoult's law even for a pair with a built in model
     #[arg(long)]
     ideal: bool,
@@ -607,6 +611,17 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
         tidy(d.l_strip),
         tidy(d.v_strip)
     );
+    if let Some(path) = &args.svg {
+        let points: Vec<(f64, f64)> = (0..=100)
+            .map(|i| {
+                let x = i as f64 / 100.0;
+                curve.y(x).map(|y| (x, y))
+            })
+            .collect::<Result<_>>()?;
+        let title = format!("{a} and {b} at {} kPa, R {:.2}", tidy(p), d.reflux);
+        save(path, &svg::mccabe(&points, &d, &spec, &title))?;
+        s += &format!("diagram written to {}\n", path.display());
+    }
     if args.steps {
         s += &format!("{:>6} {:>8} {:>8}\n", "stage", "x", "y");
         for (i, (x, y)) in d.steps.iter().enumerate() {
@@ -615,4 +630,9 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
     }
     write_out(out, &s)?;
     Ok(0)
+}
+
+/// Write a file, naming it in any error.
+pub(crate) fn save(path: &std::path::Path, text: &str) -> Result<()> {
+    std::fs::write(path, text).map_err(|e| Error::io(path, e))
 }

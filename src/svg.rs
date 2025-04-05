@@ -1,0 +1,196 @@
+//! Plain SVG drawings: a small plot with axes, and the diagrams built on it.
+
+use crate::mccabe::{Design, Spec};
+
+/// Escape text for an SVG text node or attribute.
+pub fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// A two dimensional plot with linear axes.
+pub struct Plot {
+    width: f64,
+    height: f64,
+    margin: f64,
+    x: (f64, f64),
+    y: (f64, f64),
+    body: Vec<String>,
+}
+
+/// Colours used across the drawings, chosen to read on white and in print.
+pub const INK: &str = "#222222";
+pub const GRID: &str = "#dddddd";
+pub const BLUE: &str = "#1f5fa8";
+pub const RED: &str = "#b8322a";
+pub const GREEN: &str = "#2f7d32";
+pub const GREY: &str = "#777777";
+
+impl Plot {
+    /// A plot of the given size in pixels covering the ranges given.
+    pub fn new(width: f64, height: f64, x: (f64, f64), y: (f64, f64)) -> Self {
+        Plot {
+            width,
+            height,
+            margin: 56.0,
+            x,
+            y,
+            body: Vec::new(),
+        }
+    }
+
+    /// Screen coordinates of a data point.
+    pub fn at(&self, x: f64, y: f64) -> (f64, f64) {
+        let w = self.width - 2.0 * self.margin;
+        let h = self.height - 2.0 * self.margin;
+        let sx = self.margin + (x - self.x.0) / (self.x.1 - self.x.0) * w;
+        let sy = self.height - self.margin - (y - self.y.0) / (self.y.1 - self.y.0) * h;
+        (sx, sy)
+    }
+
+    /// A polyline through data points.
+    pub fn line(&mut self, points: &[(f64, f64)], colour: &str, width: f64, dashed: bool) {
+        if points.len() < 2 {
+            return;
+        }
+        let path: Vec<String> = points
+            .iter()
+            .map(|&(x, y)| {
+                let (a, b) = self.at(x, y);
+                format!("{a:.1},{b:.1}")
+            })
+            .collect();
+        let dash = if dashed {
+            " stroke-dasharray=\"6 4\""
+        } else {
+            ""
+        };
+        self.body.push(format!(
+            "<polyline points=\"{}\" fill=\"none\" stroke=\"{colour}\" stroke-width=\"{width}\"{dash}/>",
+            path.join(" ")
+        ));
+    }
+
+    /// A small filled circle at a data point.
+    pub fn dot(&mut self, x: f64, y: f64, colour: &str) {
+        let (a, b) = self.at(x, y);
+        self.body.push(format!(
+            "<circle cx=\"{a:.1}\" cy=\"{b:.1}\" r=\"3\" fill=\"{colour}\"/>"
+        ));
+    }
+
+    /// A label at a data point.
+    pub fn label(&mut self, x: f64, y: f64, text: &str, colour: &str) {
+        let (a, b) = self.at(x, y);
+        self.body.push(format!(
+            "<text x=\"{a:.1}\" y=\"{b:.1}\" fill=\"{colour}\" font-size=\"12\">{}</text>",
+            escape(text)
+        ));
+    }
+
+    /// Axes with grid lines every `step` along each, and their names.
+    pub fn axes(&mut self, step: (f64, f64), names: (&str, &str)) {
+        let ticks = |lo: f64, hi: f64, s: f64| -> Vec<f64> {
+            let first = (lo / s).ceil() as i64;
+            let last = (hi / s).floor() as i64;
+            (first..=last).map(|i| i as f64 * s).collect()
+        };
+        for v in ticks(self.x.0, self.x.1, step.0) {
+            let (a, top) = self.at(v, self.y.1);
+            let (_, bottom) = self.at(v, self.y.0);
+            self.body.push(format!(
+                "<line x1=\"{a:.1}\" y1=\"{top:.1}\" x2=\"{a:.1}\" y2=\"{bottom:.1}\" stroke=\"{GRID}\"/>\
+                 <text x=\"{a:.1}\" y=\"{:.1}\" font-size=\"11\" text-anchor=\"middle\" fill=\"{INK}\">{}</text>",
+                bottom + 16.0,
+                trim(v)
+            ));
+        }
+        for v in ticks(self.y.0, self.y.1, step.1) {
+            let (left, b) = self.at(self.x.0, v);
+            let (right, _) = self.at(self.x.1, v);
+            self.body.push(format!(
+                "<line x1=\"{left:.1}\" y1=\"{b:.1}\" x2=\"{right:.1}\" y2=\"{b:.1}\" stroke=\"{GRID}\"/>\
+                 <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" text-anchor=\"end\" fill=\"{INK}\">{}</text>",
+                left - 6.0,
+                b + 4.0,
+                trim(v)
+            ));
+        }
+        let (x0, y0) = self.at(self.x.0, self.y.0);
+        let (x1, y1) = self.at(self.x.1, self.y.1);
+        self.body.push(format!(
+            "<rect x=\"{x0:.1}\" y=\"{y1:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"none\" stroke=\"{INK}\"/>",
+            x1 - x0,
+            y0 - y1
+        ));
+        self.body.push(format!(
+            "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"13\" text-anchor=\"middle\" fill=\"{INK}\">{}</text>",
+            0.5 * (x0 + x1),
+            self.height - 12.0,
+            escape(names.0)
+        ));
+        self.body.push(format!(
+            "<text x=\"16\" y=\"{:.1}\" font-size=\"13\" text-anchor=\"middle\" fill=\"{INK}\" transform=\"rotate(-90 16 {:.1})\">{}</text>",
+            0.5 * (y0 + y1),
+            0.5 * (y0 + y1),
+            escape(names.1)
+        ));
+    }
+
+    /// The finished document with a title across the top.
+    pub fn finish(self, title: &str) -> String {
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" font-family=\"sans-serif\">\n\
+             <rect width=\"{w}\" height=\"{h}\" fill=\"white\"/>\n\
+             <text x=\"{:.1}\" y=\"24\" font-size=\"15\" text-anchor=\"middle\" fill=\"{INK}\">{}</text>\n{}\n</svg>\n",
+            self.width / 2.0,
+            escape(title),
+            self.body.join("\n"),
+            w = self.width,
+            h = self.height,
+        )
+    }
+}
+
+fn trim(v: f64) -> String {
+    let s = format!("{v:.2}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// The McCabe Thiele diagram: equilibrium curve, diagonal, q line, both operating lines and
+/// the stages stepped between them.
+pub fn mccabe(curve: &[(f64, f64)], d: &Design, spec: &Spec, title: &str) -> String {
+    let mut p = Plot::new(640.0, 640.0, (0.0, 1.0), (0.0, 1.0));
+    p.axes((0.1, 0.1), ("liquid fraction x", "vapour fraction y"));
+    p.line(&[(0.0, 0.0), (1.0, 1.0)], GREY, 1.0, false);
+    p.line(curve, BLUE, 2.0, false);
+    let (cx, cy) = d.cross;
+    p.line(&[(spec.zf, spec.zf), (cx, cy)], GREEN, 1.5, true);
+    p.line(&[(spec.xd, spec.xd), (cx, cy)], RED, 1.5, false);
+    p.line(&[(spec.xb, spec.xb), (cx, cy)], RED, 1.5, false);
+    let mut stairs = vec![(spec.xd, spec.xd)];
+    for (i, &(x, y)) in d.steps.iter().enumerate() {
+        stairs.push((x, y));
+        // the vapour rising into the next stage comes off the stripping line from the feed
+        // stage down, as in the stepping itself
+        let below = if i + 1 < d.feed_stage {
+            d.rectifying(x, spec.xd)
+        } else {
+            d.stripping(x, spec.xb)
+        };
+        stairs.push((x, below.max(x)));
+    }
+    p.line(&stairs, INK, 1.0, false);
+    for (i, &(x, y)) in d.steps.iter().enumerate() {
+        if (i + 1) % 5 == 0 || i + 1 == d.feed_stage {
+            p.label(x - 0.035, y + 0.015, &format!("{}", i + 1), INK);
+        }
+    }
+    for (x, label) in [(spec.xb, "xB"), (spec.zf, "zF"), (spec.xd, "xD")] {
+        p.dot(x, x, INK);
+        p.label(x + 0.01, x - 0.03, label, INK);
+    }
+    p.finish(title)
+}

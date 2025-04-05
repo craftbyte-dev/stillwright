@@ -218,3 +218,28 @@ fn reflux_reads_as_a_ratio_or_a_multiple() {
     assert!(parse_reflux("-1").is_err());
     assert!(parse_reflux("0x").is_err());
 }
+
+#[test]
+fn mccabe_writes_a_diagram() {
+    let dir = std::env::temp_dir().join(format!("stillwright-mccabe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bt.svg");
+    let p = path.to_str().unwrap();
+    let args = [
+        "mccabe", "benzene", "toluene", "--zf", "0.5", "--xd", "0.95", "--xb", "0.05", "--svg", p,
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("diagram written to"), "{text}");
+    let drawing = std::fs::read_to_string(&path).unwrap();
+    assert!(drawing.starts_with("<svg"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let missing = dir.join("no-such-dir").join("x.svg");
+    let mut bad = args.to_vec();
+    let last = bad.len() - 1;
+    let m = missing.to_str().unwrap().to_string();
+    bad[last] = &m;
+    let (code, text) = run(&bad);
+    assert_eq!(code, 2);
+    assert!(text.contains("x.svg"), "{text}");
+}
