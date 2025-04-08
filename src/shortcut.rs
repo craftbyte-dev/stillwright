@@ -1,0 +1,170 @@
+//! Shortcut design of a multicomponent column: Fenske for the minimum stages and the split of
+//! the components between the keys, Underwood for the minimum reflux, Gilliland for the
+//! stages at a working reflux and Kirkbride for the feed stage.
+//!
+//! Flows are component flows in kmol/h. Relative volatilities are to the heavy key, taken as
+//! the geometric mean of their values at the top (bubble point of the distillate) and at the
+//! bottom (bubble point of the bottoms) and refined as the split changes.
+
+use crate::error::{Error, Result};
+use crate::vle::Mixture;
+
+/// The two key components and how much of each must go the right way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Keys {
+    pub light: usize,
+    pub heavy: usize,
+    /// Fraction of the light key fed that leaves in the distillate.
+    pub light_recovery: f64,
+    /// Fraction of the heavy key fed that leaves in the bottoms.
+    pub heavy_recovery: f64,
+}
+
+/// The product split at total reflux.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Split {
+    /// Component flows in the distillate and bottoms, kmol/h.
+    pub d: Vec<f64>,
+    pub b: Vec<f64>,
+    /// Mean relative volatility of each component to the heavy key.
+    pub alpha: Vec<f64>,
+    /// Minimum equilibrium stages, reboiler included.
+    pub nmin: f64,
+    /// Bubble points of the distillate and the bottoms, K.
+    pub t_top: f64,
+    pub t_bottom: f64,
+}
+
+impl Split {
+    /// Total distillate, kmol/h.
+    pub fn distillate(&self) -> f64 {
+        self.d.iter().sum()
+    }
+
+    /// Total bottoms, kmol/h.
+    pub fn bottoms(&self) -> f64 {
+        self.b.iter().sum()
+    }
+
+    /// Distillate mole fractions.
+    pub fn xd(&self) -> Vec<f64> {
+        let total = self.distillate();
+        self.d.iter().map(|v| v / total).collect()
+    }
+
+    /// Bottoms mole fractions.
+    pub fn xb(&self) -> Vec<f64> {
+        let total = self.bottoms();
+        self.b.iter().map(|v| v / total).collect()
+    }
+}
+
+impl Keys {
+    /// Check the keys against a mixture of `n` components.
+    pub fn validate(&self, n: usize) -> Result<()> {
+        if self.light >= n || self.heavy >= n || self.light == self.heavy {
+            return Err(Error::spec(
+                "the light and heavy keys must be two different components",
+            ));
+        }
+        for r in [self.light_recovery, self.heavy_recovery] {
+            if !(r > 0.0 && r < 1.0) {
+                return Err(Error::spec(format!(
+                    "a key recovery of {r} must lie strictly between 0 and 1"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Relative volatilities to the heavy key with the liquid `x` at its bubble point.
+fn alphas(mix: &Mixture, x: &[f64], p: f64, heavy: usize) -> Result<(Vec<f64>, f64)> {
+    let e = mix.bubble_t(x, p)?;
+    let k = mix.k_values(&e.x, e.t, p);
+    Ok((k.iter().map(|ki| ki / k[heavy]).collect(), e.t))
+}
+
+/// The smallest flow kept in a product so its composition stays defined, kmol/h.
+const TRACE: f64 = 1e-12;
+
+/// Fenske minimum stages and the distribution of every component at total reflux.
+pub fn fenske(mix: &Mixture, feed: &[f64], p: f64, keys: Keys) -> Result<Split> {
+    keys.validate(mix.len())?;
+    if feed.len() != mix.len() || feed.iter().any(|f| !(f.is_finite() && *f >= 0.0)) {
+        return Err(Error::spec(
+            "the feed needs one non negative flow per component",
+        ));
+    }
+    let total: f64 = feed.iter().sum();
+    let z: Vec<f64> = feed.iter().map(|f| f / total).collect();
+    let (lk, hk) = (keys.light, keys.heavy);
+    let (a_feed, _) = alphas(mix, &z, p, hk)?;
+    if a_feed[lk] <= 1.0 {
+        return Err(Error::spec(format!(
+            "{} is not more volatile than {} in this feed",
+            mix.components[lk].name, mix.components[hk].name
+        )));
+    }
+    // first guess: a sharp split of the non keys by volatility
+    let mut d: Vec<f64> = (0..feed.len())
+        .map(|i| {
+            if i == lk {
+                feed[i] * keys.light_recovery
+            } else if i == hk {
+                feed[i] * (1.0 - keys.heavy_recovery)
+            } else if a_feed[i] > a_feed[lk] {
+                feed[i]
+            } else if a_feed[i] < 1.0 {
+                0.0
+            } else {
+                0.5 * feed[i]
+            }
+        })
+        .collect();
+    let mut last_n = f64::NAN;
+    for _ in 0..50 {
+        let b: Vec<f64> = feed.iter().zip(&d).map(|(f, d)| f - d).collect();
+        let xd = normalise_flows(&d);
+        let xb = normalise_flows(&b);
+        let (top, t_top) = alphas(mix, &xd, p, hk)?;
+        let (bottom, t_bottom) = alphas(mix, &xb, p, hk)?;
+        let alpha: Vec<f64> = top
+            .iter()
+            .zip(&bottom)
+            .map(|(a, b)| (a * b).sqrt())
+            .collect();
+        let ratio = (d[lk] / b[lk]) * (b[hk] / d[hk]);
+        let nmin = ratio.ln() / alpha[lk].ln();
+        let hk_ratio = d[hk] / b[hk];
+        for i in 0..feed.len() {
+            if i == lk || i == hk {
+                continue;
+            }
+            let r = alpha[i].powf(nmin) * hk_ratio;
+            d[i] = feed[i] * r / (1.0 + r);
+        }
+        if (nmin - last_n).abs() < 1e-10 {
+            let b: Vec<f64> = feed.iter().zip(&d).map(|(f, d)| f - d).collect();
+            return Ok(Split {
+                d,
+                b,
+                alpha,
+                nmin,
+                t_top,
+                t_bottom,
+            });
+        }
+        last_n = nmin;
+    }
+    Err(Error::NoConvergence {
+        what: "the Fenske distribution",
+        iterations: 50,
+    })
+}
+
+fn normalise_flows(v: &[f64]) -> Vec<f64> {
+    let kept: Vec<f64> = v.iter().map(|f| f.max(TRACE)).collect();
+    let total: f64 = kept.iter().sum();
+    kept.iter().map(|f| f / total).collect()
+}
