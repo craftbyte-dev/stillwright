@@ -128,3 +128,73 @@ fn a_component_missing_from_the_feed_stays_missing() {
     assert_eq!(s.d[0], 0.0);
     assert_eq!(s.b[0], 0.0);
 }
+
+#[test]
+fn the_underwood_root_satisfies_the_feed_equation() {
+    let feed = [20.0, 30.0, 30.0, 20.0];
+    let z: Vec<f64> = feed.iter().map(|f| f / 100.0).collect();
+    let s = shortcut::fenske(&paraffins(), &feed, 101.325, keys()).unwrap();
+    let u = shortcut::underwood(&s, &z, 1.0, keys()).unwrap();
+    assert_eq!(u.thetas.len(), 1);
+    let t = u.thetas[0];
+    assert!(t > 1.0 && t < s.alpha[1]);
+    let sum: f64 = s.alpha.iter().zip(&z).map(|(a, z)| a * z / (a - t)).sum();
+    assert!(sum.abs() < 1e-9, "{sum}");
+    assert!(u.reflux_min > 0.3 && u.reflux_min < 3.0, "{}", u.reflux_min);
+}
+
+#[test]
+fn a_binary_underwood_minimum_is_near_the_mccabe_pinch() {
+    use stillwright::mccabe::{self, Curve};
+    let m = Mixture::ideal(component::find_all(&["benzene", "toluene"]).unwrap());
+    let k = Keys {
+        light: 0,
+        heavy: 1,
+        light_recovery: 0.95,
+        heavy_recovery: 0.95,
+    };
+    let s = shortcut::fenske(&m, &[50.0, 50.0], 101.325, k).unwrap();
+    let u = shortcut::underwood(&s, &[0.5, 0.5], 1.0, k).unwrap();
+    let curve = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let r = mccabe::minimum_reflux(&curve, 0.5, 1.0, 0.95, 0.05)
+        .unwrap()
+        .reflux;
+    // the McCabe curve's volatility at the pinch differs from the mean, so allow a tenth
+    assert!((u.reflux_min - r).abs() / r < 0.1, "{} {r}", u.reflux_min);
+}
+
+#[test]
+fn a_vapour_feed_raises_the_underwood_minimum() {
+    let feed = [20.0, 30.0, 30.0, 20.0];
+    let z: Vec<f64> = feed.iter().map(|f| f / 100.0).collect();
+    let s = shortcut::fenske(&paraffins(), &feed, 101.325, keys()).unwrap();
+    let liquid = shortcut::underwood(&s, &z, 1.0, keys()).unwrap().reflux_min;
+    let vapour = shortcut::underwood(&s, &z, 0.0, keys()).unwrap().reflux_min;
+    assert!(vapour > liquid);
+}
+
+#[test]
+fn a_component_between_the_keys_gives_a_second_root() {
+    let m = Mixture::ideal(
+        component::find_all(&["n-pentane", "n-hexane", "cyclohexane", "n-heptane"]).unwrap(),
+    );
+    let feed = [25.0, 25.0, 25.0, 25.0];
+    let z = [0.25; 4];
+    // hexane and heptane as keys leave cyclohexane between them
+    let k = Keys {
+        light: 1,
+        heavy: 3,
+        light_recovery: 0.95,
+        heavy_recovery: 0.95,
+    };
+    let s = shortcut::fenske(&m, &feed, 101.325, k).unwrap();
+    assert!(s.alpha[2] > 1.0 && s.alpha[2] < s.alpha[1]);
+    let u = shortcut::underwood(&s, &z, 1.0, k).unwrap();
+    assert_eq!(u.thetas.len(), 2);
+    assert!(u.thetas[0] > s.alpha[2] && u.thetas[1] < s.alpha[2]);
+    // the cyclohexane splits between the products rather than going one way
+    assert!(s.d[2] > 1.0 && s.b[2] > 1.0, "{} {}", s.d[2], s.b[2]);
+}

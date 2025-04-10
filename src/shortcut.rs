@@ -168,3 +168,63 @@ fn normalise_flows(v: &[f64]) -> Vec<f64> {
     let total: f64 = kept.iter().sum();
     kept.iter().map(|f| f / total).collect()
 }
+
+/// The Underwood roots and the minimum reflux they give.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Underwood {
+    /// Roots of the feed equation between the heavy and light key volatilities.
+    pub thetas: Vec<f64>,
+    /// Minimum external reflux ratio L/D.
+    pub reflux_min: f64,
+}
+
+/// Solve sum(alpha z / (alpha - theta)) = 1 - q for every root lying between the heavy key
+/// (alpha 1) and the light key, one between each pair of neighbouring volatilities, then take
+/// the largest reflux sum(alpha xD / (alpha - theta)) - 1 over them.
+pub fn underwood(split: &Split, z: &[f64], q: f64, keys: Keys) -> Result<Underwood> {
+    let a = &split.alpha;
+    let a_lk = a[keys.light];
+    let a_hk = a[keys.heavy];
+    let mut bounds: Vec<f64> = a
+        .iter()
+        .zip(z)
+        .filter(|(ai, zi)| **zi > 0.0 && **ai >= a_hk && **ai <= a_lk)
+        .map(|(ai, _)| *ai)
+        .collect();
+    bounds.sort_by(|x, y| y.total_cmp(x));
+    bounds.dedup_by(|x, y| (*x - *y).abs() < 1e-12);
+    let feed_eq = |t: f64| -> f64 {
+        a.iter()
+            .zip(z)
+            .map(|(ai, zi)| ai * zi / (ai - t))
+            .sum::<f64>()
+            - (1.0 - q)
+    };
+    let xd = split.xd();
+    let mut thetas = Vec::new();
+    let mut reflux_min = f64::NEG_INFINITY;
+    for w in bounds.windows(2) {
+        let (hi, lo) = (w[0], w[1]);
+        let eps = 1e-10 * (hi - lo);
+        let theta = crate::numeric::brent("Underwood root", feed_eq, lo + eps, hi - eps, 1e-13)?;
+        let r = a
+            .iter()
+            .zip(&xd)
+            .map(|(ai, x)| ai * x / (ai - theta))
+            .sum::<f64>()
+            - 1.0;
+        thetas.push(theta);
+        reflux_min = reflux_min.max(r);
+    }
+    if thetas.is_empty() {
+        return Err(Error::spec(
+            "the keys are not both in the feed, so there is no Underwood root between them",
+        ));
+    }
+    if reflux_min <= 0.0 {
+        return Err(Error::spec(
+            "Underwood gives no positive minimum reflux: the feed is already as rich as the distillate",
+        ));
+    }
+    Ok(Underwood { thetas, reflux_min })
+}
