@@ -198,3 +198,45 @@ fn a_component_between_the_keys_gives_a_second_root() {
     // the cyclohexane splits between the products rather than going one way
     assert!(s.d[2] > 1.0 && s.b[2] > 1.0, "{} {}", s.d[2], s.b[2]);
 }
+
+#[test]
+fn gilliland_runs_from_the_minimum_stages_to_infinity() {
+    // at a vast reflux the stages approach the minimum
+    let n = shortcut::gilliland(10.0, 1.0, 1e6).unwrap();
+    assert!((n - 10.0).abs() < 0.05, "{n}");
+    // close to the minimum reflux the count runs away
+    let near = shortcut::gilliland(10.0, 1.0, 1.001).unwrap();
+    assert!(near > 60.0, "{near}");
+    assert!(shortcut::gilliland(10.0, 1.0, 1.0).is_err());
+}
+
+#[test]
+fn gilliland_at_the_usual_working_reflux_is_about_twice_the_minimum_stages() {
+    let n = shortcut::gilliland(10.0, 1.0, 1.3).unwrap();
+    // X = 0.13, Molokanov Y = 0.524
+    let x: f64 = 0.3 / 2.3;
+    let y = 1.0 - (((1.0 + 54.4 * x) / (11.0 + 117.2 * x)) * ((x - 1.0) / x.sqrt())).exp();
+    close(n, (10.0 + y) / (1.0 - y), 1e-12);
+    assert!(n > 21.5 && n < 22.5, "{n}");
+}
+
+#[test]
+fn the_full_shortcut_places_the_feed_inside_the_column() {
+    let feed = [20.0, 30.0, 30.0, 20.0];
+    let r = shortcut::design(&paraffins(), &feed, 101.325, 1.0, keys(), |rmin| 1.3 * rmin).unwrap();
+    close(r.reflux, 1.3 * r.underwood.reflux_min, 1e-12);
+    close(r.above_feed + r.below_feed, r.stages, 1e-12);
+    assert!(r.stages > r.split.nmin * 1.5);
+    let f = r.feed_stage();
+    assert!(f > 1 && (f as f64) < r.stages, "{f}");
+}
+
+#[test]
+fn kirkbride_moves_the_feed_up_for_a_lean_light_key() {
+    let lean = [5.0, 10.0, 45.0, 40.0];
+    let rich = [40.0, 45.0, 10.0, 5.0];
+    let a = shortcut::design(&paraffins(), &lean, 101.325, 1.0, keys(), |r| 1.3 * r).unwrap();
+    let b = shortcut::design(&paraffins(), &rich, 101.325, 1.0, keys(), |r| 1.3 * r).unwrap();
+    let share = |s: &shortcut::Shortcut| s.above_feed / s.stages;
+    assert!(share(&a) < share(&b), "{} {}", share(&a), share(&b));
+}

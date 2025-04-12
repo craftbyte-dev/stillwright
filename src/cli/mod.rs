@@ -11,6 +11,7 @@ use crate::component::{self, Component};
 use crate::error::{Error, Result};
 use crate::flash;
 use crate::mccabe;
+use crate::shortcut;
 use crate::svg;
 use crate::thermo;
 use crate::units;
@@ -107,6 +108,42 @@ enum Command {
     },
     /// McCabe Thiele stages for a binary column
     Mccabe(McCabeArgs),
+    /// Fenske, Underwood, Gilliland and Kirkbride for a multicomponent column
+    Shortcut(ShortcutArgs),
+}
+
+#[derive(clap::Args, Debug)]
+struct ShortcutArgs {
+    /// Components and their feed flows in kmol/h, as name=flow
+    #[arg(required = true)]
+    feed: Vec<String>,
+    /// The light key
+    #[arg(long)]
+    light: String,
+    /// The heavy key
+    #[arg(long)]
+    heavy: String,
+    /// Fraction of the light key recovered in the distillate
+    #[arg(long, default_value_t = 0.99)]
+    recovery: f64,
+    /// Fraction of the heavy key recovered in the bottoms; the same as the light if left out
+    #[arg(long)]
+    heavy_recovery: Option<f64>,
+    /// Reflux ratio L/D, or a multiple of the minimum written with an x, as in 1.3x
+    #[arg(long, short, default_value = "1.3x")]
+    reflux: String,
+    /// Feed q value; a saturated liquid if neither this nor a feed temperature is given
+    #[arg(long, conflicts_with = "feed_temperature")]
+    q: Option<f64>,
+    /// Feed temperature at the column pressure
+    #[arg(long)]
+    feed_temperature: Option<String>,
+    /// Column pressure
+    #[arg(long, short, default_value = "1 atm")]
+    pressure: String,
+    /// Use Raoult's law even for a pair with a built in model
+    #[arg(long)]
+    ideal: bool,
 }
 
 #[derive(clap::Args, Debug)]
@@ -330,6 +367,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             Ok(0)
         }
         Command::Mccabe(args) => mccabe_command(&args, out),
+        Command::Shortcut(args) => shortcut_command(&args, out),
         Command::Components { name } => {
             let text = match name {
                 Some(n) => component_card(&component::find(&n)?),
@@ -438,6 +476,12 @@ pub fn tidy(v: f64) -> String {
 
 /// Read "name=fraction" items into the components and the fractions, in the order given.
 pub fn parse_mixture(items: &[String]) -> Result<(Vec<Component>, Vec<f64>)> {
+    let (comps, raw) = parse_amounts(items)?;
+    Ok((comps, crate::numeric::normalise(&raw)?))
+}
+
+/// Read "name=amount" items into the components and the amounts as written.
+pub fn parse_amounts(items: &[String]) -> Result<(Vec<Component>, Vec<f64>)> {
     let mut names = Vec::new();
     let mut fractions = Vec::new();
     for item in items {
@@ -453,10 +497,10 @@ pub fn parse_mixture(items: &[String]) -> Result<(Vec<Component>, Vec<f64>)> {
         fractions.push(v);
     }
     let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    Ok((
-        component::find_all(&refs)?,
-        crate::numeric::normalise(&fractions)?,
-    ))
+    if fractions.iter().any(|v| !(v.is_finite() && *v >= 0.0)) {
+        return Err(Error::range("an amount in the mixture is negative"));
+    }
+    Ok((component::find_all(&refs)?, fractions))
 }
 
 fn point(args: &PointArgs, bubble: bool, out: &mut dyn Write) -> Result<u8> {
@@ -635,4 +679,77 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
 /// Write a file, naming it in any error.
 pub(crate) fn save(path: &std::path::Path, text: &str) -> Result<()> {
     std::fs::write(path, text).map_err(|e| Error::io(path, e))
+}
+
+fn feed_q(mix: &Mixture, z: &[f64], p: f64, q: Option<f64>, t: Option<&str>) -> Result<f64> {
+    match (q, t) {
+        (Some(q), _) => Ok(q),
+        (None, Some(t)) => thermo::q_value(
+            mix,
+            z,
+            p,
+            thermo::FeedState::Temperature(units::temperature(t)?),
+        ),
+        (None, None) => Ok(1.0),
+    }
+}
+
+fn shortcut_command(args: &ShortcutArgs, out: &mut dyn Write) -> Result<u8> {
+    let (comps, feed) = parse_amounts(&args.feed)?;
+    let mix = mixture(comps, args.ideal);
+    let find = |name: &str| -> Result<usize> {
+        let c = component::find(name)?;
+        mix.index(&c.name)
+            .ok_or_else(|| Error::spec(format!("{} is not in the feed", c.name)))
+    };
+    let keys = shortcut::Keys {
+        light: find(&args.light)?,
+        heavy: find(&args.heavy)?,
+        light_recovery: args.recovery,
+        heavy_recovery: args.heavy_recovery.unwrap_or(args.recovery),
+    };
+    let p = units::pressure(&args.pressure)?;
+    let z = crate::numeric::normalise(&feed)?;
+    let q = feed_q(&mix, &z, p, args.q, args.feed_temperature.as_deref())?;
+    let choice = parse_reflux(&args.reflux)?;
+    let r = shortcut::design(&mix, &feed, p, q, keys, |rmin| match choice {
+        Reflux::Ratio(r) => r,
+        Reflux::TimesMinimum(k) => k * rmin,
+    })?;
+    let c = |t: f64| t - units::ZERO_CELSIUS;
+    let mut s = format!(
+        "shortcut design, {} to {} at {} kPa, feed q {:.3}\n",
+        mix.components[keys.light].name,
+        mix.components[keys.heavy].name,
+        tidy(p),
+        q
+    );
+    s += &format!(
+        "{:<15} {:>10} {:>11} {:>10} {:>7}\n",
+        "component", "feed", "distillate", "bottoms", "alpha"
+    );
+    for (i, comp) in mix.components.iter().enumerate() {
+        s += &format!(
+            "{:<15} {:>10.3} {:>11.3} {:>10.3} {:>7.3}\n",
+            comp.name, feed[i], r.split.d[i], r.split.b[i], r.split.alpha[i]
+        );
+    }
+    s += &format!(
+        "top {:.2} C, bottom {:.2} C\n",
+        c(r.split.t_top),
+        c(r.split.t_bottom)
+    );
+    s += &format!(
+        "minimum stages {:.2}, minimum reflux {:.3}\n",
+        r.split.nmin, r.underwood.reflux_min
+    );
+    s += &format!(
+        "reflux {:.3} ({:.2} times the minimum): {:.2} stages with the reboiler, feed on stage {}\n",
+        r.reflux,
+        r.reflux / r.underwood.reflux_min,
+        r.stages,
+        r.feed_stage()
+    );
+    write_out(out, &s)?;
+    Ok(0)
 }

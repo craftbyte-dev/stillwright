@@ -228,3 +228,76 @@ pub fn underwood(split: &Split, z: &[f64], q: f64, keys: Keys) -> Result<Underwo
     }
     Ok(Underwood { thetas, reflux_min })
 }
+
+/// Gilliland's correlation in Molokanov's form: (N - Nmin)/(N + 1) from
+/// X = (R - Rmin)/(R + 1). Returns the equilibrium stages N.
+pub fn gilliland(nmin: f64, reflux_min: f64, reflux: f64) -> Result<f64> {
+    if reflux <= reflux_min {
+        return Err(Error::spec(format!(
+            "a reflux ratio of {reflux:.4} is not above the minimum of {reflux_min:.4}"
+        )));
+    }
+    let x = (reflux - reflux_min) / (reflux + 1.0);
+    let y = 1.0 - (((1.0 + 54.4 * x) / (11.0 + 117.2 * x)) * ((x - 1.0) / x.sqrt())).exp();
+    Ok((nmin + y) / (1.0 - y))
+}
+
+/// Kirkbride's ratio of stages above the feed to stages below it.
+pub fn kirkbride(z: &[f64], split: &Split, keys: Keys) -> f64 {
+    let (lk, hk) = (keys.light, keys.heavy);
+    let xd = split.xd();
+    let xb = split.xb();
+    let ratio =
+        (z[hk] / z[lk]) * (xb[lk] / xd[hk]).powi(2) * (split.bottoms() / split.distillate());
+    ratio.powf(0.206)
+}
+
+/// A complete shortcut design.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Shortcut {
+    pub split: Split,
+    pub underwood: Underwood,
+    pub q: f64,
+    pub reflux: f64,
+    /// Equilibrium stages, reboiler included.
+    pub stages: f64,
+    /// Stages above and below the feed by Kirkbride; they add to `stages`.
+    pub above_feed: f64,
+    pub below_feed: f64,
+}
+
+impl Shortcut {
+    /// The feed stage counted from the top, rounded to a whole stage.
+    pub fn feed_stage(&self) -> usize {
+        (self.above_feed.round() as usize + 1).max(1)
+    }
+}
+
+/// Fenske, Underwood, Gilliland and Kirkbride in turn. `reflux` turns the minimum reflux into
+/// the working one, as in `|rmin| 1.3 * rmin`.
+pub fn design(
+    mix: &Mixture,
+    feed: &[f64],
+    p: f64,
+    q: f64,
+    keys: Keys,
+    reflux: impl Fn(f64) -> f64,
+) -> Result<Shortcut> {
+    let split = fenske(mix, feed, p, keys)?;
+    let total: f64 = feed.iter().sum();
+    let z: Vec<f64> = feed.iter().map(|f| f / total).collect();
+    let under = underwood(&split, &z, q, keys)?;
+    let r = reflux(under.reflux_min);
+    let stages = gilliland(split.nmin, under.reflux_min, r)?;
+    let k = kirkbride(&z, &split, keys);
+    let above = stages * k / (1.0 + k);
+    Ok(Shortcut {
+        q,
+        reflux: r,
+        stages,
+        above_feed: above,
+        below_feed: stages - above,
+        split,
+        underwood: under,
+    })
+}

@@ -243,3 +243,37 @@ fn mccabe_writes_a_diagram() {
     assert_eq!(code, 2);
     assert!(text.contains("x.svg"), "{text}");
 }
+
+#[test]
+fn shortcut_prints_the_split_and_the_stages() {
+    let args = [
+        "shortcut",
+        "pentane=20",
+        "hexane=30",
+        "heptane=30",
+        "octane=20",
+        "--light",
+        "hexane",
+        "--heavy",
+        "heptane",
+        "--recovery",
+        "0.98",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("n-hexane to n-heptane"), "{text}");
+    assert!(text.contains("minimum stages"), "{text}");
+    assert!(text.contains("1.30 times the minimum"), "{text}");
+    let mut bad = args.to_vec();
+    bad[6] = "toluene";
+    let (code, text) = run(&bad);
+    assert_eq!(code, 2);
+    assert!(text.contains("toluene is not in the feed"), "{text}");
+}
+
+#[test]
+fn amounts_must_not_be_negative() {
+    let (code, text) = run(&["bubble", "benzene=-1", "toluene=2"]);
+    assert_eq!(code, 2);
+    assert!(text.contains("negative"), "{text}");
+}
