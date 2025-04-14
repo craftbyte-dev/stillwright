@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 
 use crate::azeotrope;
 use crate::component::{self, Component};
+use crate::energy;
 use crate::error::{Error, Result};
 use crate::flash;
 use crate::mccabe;
@@ -655,6 +656,25 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
         tidy(d.l_strip),
         tidy(d.v_strip)
     );
+    let duty = energy::duties(
+        &mix,
+        &energy::Stream {
+            flow: spec.feed,
+            z: z.to_vec(),
+        },
+        q,
+        &energy::Stream {
+            flow: d.d,
+            z: vec![args.xd, 1.0 - args.xd],
+        },
+        &energy::Stream {
+            flow: d.b,
+            z: vec![args.xb, 1.0 - args.xb],
+        },
+        d.reflux,
+        p,
+    )?;
+    s += &duty_lines(&duty);
     if let Some(path) = &args.svg {
         let points: Vec<(f64, f64)> = (0..=100)
             .map(|i| {
@@ -750,6 +770,31 @@ fn shortcut_command(args: &ShortcutArgs, out: &mut dyn Write) -> Result<u8> {
         r.stages,
         r.feed_stage()
     );
+    let duty = energy::duties(
+        &mix,
+        &energy::Stream {
+            flow: feed.iter().sum(),
+            z: z.clone(),
+        },
+        q,
+        &energy::Stream::from_flows(&r.split.d),
+        &energy::Stream::from_flows(&r.split.b),
+        r.reflux,
+        p,
+    )?;
+    s += &duty_lines(&duty);
     write_out(out, &s)?;
     Ok(0)
+}
+
+fn duty_lines(d: &energy::Duties) -> String {
+    let c = |t: f64| t - units::ZERO_CELSIUS;
+    format!(
+        "condenser {} kW from {:.1} to {:.1} C, reboiler {} kW at {:.1} C\n",
+        tidy(d.condenser),
+        c(d.t_condenser_in),
+        c(d.t_condenser_out),
+        tidy(d.reboiler),
+        c(d.t_reboiler)
+    )
 }

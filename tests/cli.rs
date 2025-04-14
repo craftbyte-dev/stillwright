@@ -277,3 +277,28 @@ fn amounts_must_not_be_negative() {
     assert_eq!(code, 2);
     assert!(text.contains("negative"), "{text}");
 }
+
+#[test]
+fn designs_report_their_duties() {
+    let args = [
+        "mccabe", "benzene", "toluene", "--zf", "0.5", "--xd", "0.95", "--xb", "0.05",
+    ];
+    let (_, text) = run(&args);
+    assert!(
+        text.contains("condenser ") && text.contains(" kW at "),
+        "{text}"
+    );
+    let args = [
+        "shortcut",
+        "pentane=20",
+        "hexane=30",
+        "heptane=30",
+        "octane=20",
+        "--light",
+        "hexane",
+        "--heavy",
+        "heptane",
+    ];
+    let (_, text) = run(&args);
+    assert!(text.contains("reboiler "), "{text}");
+}
