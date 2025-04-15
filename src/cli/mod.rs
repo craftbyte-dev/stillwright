@@ -13,6 +13,8 @@ use crate::error::{Error, Result};
 use crate::flash;
 use crate::mccabe;
 use crate::shortcut;
+use crate::spec;
+pub use crate::spec::{parse_reflux, Reflux};
 use crate::svg;
 use crate::thermo;
 use crate::units;
@@ -111,6 +113,11 @@ enum Command {
     Mccabe(McCabeArgs),
     /// Fenske, Underwood, Gilliland and Kirkbride for a multicomponent column
     Shortcut(ShortcutArgs),
+    /// Read a column description and summarise it
+    Info {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+    },
 }
 
 #[derive(clap::Args, Debug)]
@@ -369,6 +376,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         }
         Command::Mccabe(args) => mccabe_command(&args, out),
         Command::Shortcut(args) => shortcut_command(&args, out),
+        Command::Info { file } => {
+            let col = spec::load(&file)?;
+            write_out(out, &info(&col)?)?;
+            Ok(0)
+        }
         Command::Components { name } => {
             let text = match name {
                 Some(n) => component_card(&component::find(&n)?),
@@ -555,37 +567,6 @@ pub fn describe_q(q: f64) -> &'static str {
     }
 }
 
-/// How a reflux ratio was asked for.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Reflux {
-    /// L/D itself.
-    Ratio(f64),
-    /// A multiple of the minimum.
-    TimesMinimum(f64),
-}
-
-/// Read "2.5" as a ratio and "1.3x" as a multiple of the minimum.
-pub fn parse_reflux(text: &str) -> Result<Reflux> {
-    let t = text.trim();
-    let bad = || Error::Parse {
-        what: "a reflux ratio",
-        text: text.to_string(),
-    };
-    let (num, times) = match t.strip_suffix(['x', 'X']) {
-        Some(n) => (n.trim(), true),
-        None => (t, false),
-    };
-    let v: f64 = num.parse().map_err(|_| bad())?;
-    if !(v.is_finite() && v > 0.0) {
-        return Err(bad());
-    }
-    Ok(if times {
-        Reflux::TimesMinimum(v)
-    } else {
-        Reflux::Ratio(v)
-    })
-}
-
 fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
     let mix = mixture(
         component::find_all(&[&args.light, &args.heavy])?,
@@ -605,10 +586,7 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
         (None, None) => 1.0,
     };
     let min = mccabe::minimum_reflux(&curve, args.zf, q, args.xd, args.xb)?;
-    let reflux = match parse_reflux(&args.reflux)? {
-        Reflux::Ratio(r) => r,
-        Reflux::TimesMinimum(k) => k * min.reflux,
-    };
+    let reflux = parse_reflux(&args.reflux)?.resolve(min.reflux);
     let spec = mccabe::Spec {
         feed: units::molar_flow(&args.feed)?,
         zf: args.zf,
@@ -732,10 +710,7 @@ fn shortcut_command(args: &ShortcutArgs, out: &mut dyn Write) -> Result<u8> {
     let z = crate::numeric::normalise(&feed)?;
     let q = feed_q(&mix, &z, p, args.q, args.feed_temperature.as_deref())?;
     let choice = parse_reflux(&args.reflux)?;
-    let r = shortcut::design(&mix, &feed, p, q, keys, |rmin| match choice {
-        Reflux::Ratio(r) => r,
-        Reflux::TimesMinimum(k) => k * rmin,
-    })?;
+    let r = shortcut::design(&mix, &feed, p, q, keys, |rmin| choice.resolve(rmin))?;
     let c = |t: f64| t - units::ZERO_CELSIUS;
     let mut s = format!(
         "shortcut design, {} to {} at {} kPa, feed q {:.3}\n",
@@ -797,4 +772,55 @@ fn duty_lines(d: &energy::Duties) -> String {
         tidy(d.reboiler),
         c(d.t_reboiler)
     )
+}
+
+fn info(col: &spec::Column) -> Result<String> {
+    let c = |t: f64| t - units::ZERO_CELSIUS;
+    let z = col.z();
+    let bubble = col.mix.bubble_t(&z, col.p)?;
+    let dew = col.mix.dew_t(&z, col.p)?;
+    let q = col.q()?;
+    let mut s = format!(
+        "{}\npressure {} kPa, {} liquid\n",
+        col.name,
+        tidy(col.p),
+        col.mix.activity.name()
+    );
+    s += &format!(
+        "feed {} kmol/h, q {:.3} ({}), bubble point {:.2} C, dew point {:.2} C\n",
+        tidy(col.total_feed()),
+        q,
+        describe_q(q),
+        c(bubble.t),
+        c(dew.t)
+    );
+    s += &format!(
+        "{:<15} {:>9} {:>10} {:>9}\n",
+        "component", "fraction", "kmol/h", "nbp C"
+    );
+    for (i, comp) in col.mix.components.iter().enumerate() {
+        s += &format!(
+            "{:<15} {:>9.4} {:>10.3} {:>9.1}\n",
+            comp.name,
+            z[i],
+            col.feed[i],
+            c(comp.normal_boiling_point())
+        );
+    }
+    let k = &col.keys;
+    s += &format!(
+        "keys {} (light, {}% to the distillate) and {} (heavy, {}% to the bottoms)\n",
+        col.mix.components[k.light].name,
+        tidy(k.light_recovery * 100.0),
+        col.mix.components[k.heavy].name,
+        tidy(k.heavy_recovery * 100.0)
+    );
+    s += &match col.reflux {
+        Reflux::Ratio(r) => format!("reflux ratio {}\n", tidy(r)),
+        Reflux::TimesMinimum(m) => format!("reflux {} times the minimum\n", tidy(m)),
+    };
+    if col.murphree < 1.0 {
+        s += &format!("Murphree efficiency {}\n", tidy(col.murphree));
+    }
+    Ok(s)
 }

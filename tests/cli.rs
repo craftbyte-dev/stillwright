@@ -302,3 +302,17 @@ fn designs_report_their_duties() {
     let (_, text) = run(&args);
     assert!(text.contains("reboiler "), "{text}");
 }
+
+#[test]
+fn info_summarises_a_column_file() {
+    let (code, text) = run(&["info", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with("Benzene toluene splitter\n"), "{text}");
+    assert!(text.contains("subcooled liquid"), "{text}");
+    assert!(
+        text.contains("keys benzene (light, 99% to the distillate)"),
+        "{text}"
+    );
+    let (code, _) = run(&["info", "examples/missing.toml"]);
+    assert_eq!(code, 2);
+}

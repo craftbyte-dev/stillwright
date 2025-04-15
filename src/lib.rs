@@ -13,6 +13,7 @@ pub mod flash;
 pub mod mccabe;
 pub mod numeric;
 pub mod shortcut;
+pub mod spec;
 pub mod svg;
 pub mod thermo;
 pub mod units;

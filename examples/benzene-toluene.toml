@@ -1,0 +1,15 @@
+name = "Benzene toluene splitter"
+pressure = "1.2 bar"
+
+[feed]
+flow = "250 kmol/h"
+components = ["benzene", "toluene"]
+fractions = [0.44, 0.56]
+temperature = "85 C"
+
+[column]
+light_key = "benzene"
+heavy_key = "toluene"
+light_recovery = 0.99
+heavy_recovery = 0.985
+reflux = "1.3x"
