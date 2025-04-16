@@ -69,6 +69,15 @@ impl Mixture {
         }
     }
 
+    /// The same mixture with its components in a new order: component `i` of the result is
+    /// component `order[i]` of this one.
+    pub fn reordered(&self, order: &[usize]) -> Mixture {
+        Mixture {
+            components: order.iter().map(|&i| self.components[i].clone()).collect(),
+            activity: self.activity.reordered(order),
+        }
+    }
+
     /// The number of components.
     pub fn len(&self) -> usize {
         self.components.len()

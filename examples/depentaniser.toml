@@ -1,0 +1,15 @@
+name = "Light naphtha depentaniser"
+pressure = "2.5 bar"
+
+[feed]
+flow = "420 kmol/h"
+components = ["isopentane", "n-pentane", "n-hexane", "n-heptane"]
+fractions = [0.12, 0.28, 0.38, 0.22]
+q = 1.0
+
+[column]
+light_key = "n-pentane"
+heavy_key = "n-hexane"
+light_recovery = 0.98
+heavy_recovery = 0.99
+reflux = "1.25x"

@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 
 use crate::azeotrope;
 use crate::component::{self, Component};
+use crate::design;
 use crate::energy;
 use crate::error::{Error, Result};
 use crate::flash;
@@ -113,6 +114,14 @@ enum Command {
     Mccabe(McCabeArgs),
     /// Fenske, Underwood, Gilliland and Kirkbride for a multicomponent column
     Shortcut(ShortcutArgs),
+    /// Design the column in a description file
+    Design {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Print every McCabe Thiele stage of a binary
+        #[arg(long)]
+        steps: bool,
+    },
     /// Read a column description and summarise it
     Info {
         /// The column description, a TOML file
@@ -376,6 +385,12 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         }
         Command::Mccabe(args) => mccabe_command(&args, out),
         Command::Shortcut(args) => shortcut_command(&args, out),
+        Command::Design { file, steps } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            write_out(out, &design_text(&col, &d, steps))?;
+            Ok(0)
+        }
         Command::Info { file } => {
             let col = spec::load(&file)?;
             write_out(out, &info(&col)?)?;
@@ -823,4 +838,47 @@ fn info(col: &spec::Column) -> Result<String> {
         s += &format!("Murphree efficiency {}\n", tidy(col.murphree));
     }
     Ok(s)
+}
+
+fn design_text(col: &spec::Column, d: &design::Summary, steps: bool) -> String {
+    let mut s = format!("{}: {}\n", col.name, d.method.describe());
+    s += &format!(
+        "minimum reflux {:.3}, minimum stages {:.2}\n",
+        d.reflux_min, d.nmin
+    );
+    s += &format!(
+        "reflux {:.3} ({:.2} times the minimum), {:.2} equilibrium stages with the reboiler, feed on stage {}\n",
+        d.reflux,
+        d.reflux / d.reflux_min,
+        d.stages,
+        d.feed_stage
+    );
+    s += &format!(
+        "{:<15} {:>11} {:>10}\n",
+        "component", "distillate", "bottoms"
+    );
+    for (i, c) in col.mix.components.iter().enumerate() {
+        s += &format!("{:<15} {:>11.3} {:>10.3}\n", c.name, d.d[i], d.b[i]);
+    }
+    s += &format!(
+        "{:<15} {:>11.3} {:>10.3}\n",
+        "total kmol/h",
+        d.distillate(),
+        d.bottoms()
+    );
+    s += &format!(
+        "above the feed L {} V {}, below L {} V {} kmol/h\n",
+        tidy(d.l),
+        tidy(d.v),
+        tidy(d.l_strip),
+        tidy(d.v_strip)
+    );
+    s += &duty_lines(&d.duties);
+    if steps && !d.steps.is_empty() {
+        s += &format!("{:>6} {:>8} {:>8}\n", "stage", "x", "y");
+        for (i, (x, y)) in d.steps.iter().enumerate() {
+            s += &format!("{:>6} {:>8.4} {:>8.4}\n", i + 1, x, y);
+        }
+    }
+    s
 }

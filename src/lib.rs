@@ -7,6 +7,7 @@ pub mod activity;
 pub mod azeotrope;
 pub mod cli;
 pub mod component;
+pub mod design;
 pub mod energy;
 pub mod error;
 pub mod flash;

@@ -59,6 +59,35 @@ impl Activity {
         }
     }
 
+    /// The same model with the components taken in a new order: component `i` of the result
+    /// is component `order[i]` of this one.
+    pub fn reordered(&self, order: &[usize]) -> Activity {
+        let table = |m: &Vec<Vec<f64>>| -> Vec<Vec<f64>> {
+            order
+                .iter()
+                .map(|&i| order.iter().map(|&j| m[i][j]).collect())
+                .collect()
+        };
+        let swap = order.first() == Some(&1);
+        match self {
+            Activity::Ideal => Activity::Ideal,
+            Activity::Margules { a12, a21 } if swap => Activity::Margules {
+                a12: *a21,
+                a21: *a12,
+            },
+            Activity::VanLaar { a12, a21 } if swap => Activity::VanLaar {
+                a12: *a21,
+                a21: *a12,
+            },
+            Activity::Margules { .. } | Activity::VanLaar { .. } => self.clone(),
+            Activity::Wilson { a } => Activity::Wilson { a: table(a) },
+            Activity::Nrtl { b, alpha } => Activity::Nrtl {
+                b: table(b),
+                alpha: table(alpha),
+            },
+        }
+    }
+
     /// Activity coefficients at liquid composition `x` and `t` kelvin.
     pub fn gamma(&self, comps: &[Component], x: &[f64], t: f64) -> Vec<f64> {
         match self {

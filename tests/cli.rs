@@ -316,3 +316,15 @@ fn info_summarises_a_column_file() {
     let (code, _) = run(&["info", "examples/missing.toml"]);
     assert_eq!(code, 2);
 }
+
+#[test]
+fn design_runs_a_column_file() {
+    let (code, text) = run(&["design", "examples/depentaniser.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("Fenske, Underwood"), "{text}");
+    assert!(text.contains("total kmol/h"), "{text}");
+    let (code, text) = run(&["design", "examples/benzene-toluene.toml", "--steps"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("McCabe Thiele"), "{text}");
+    assert!(text.contains("stage        x        y"), "{text}");
+}
