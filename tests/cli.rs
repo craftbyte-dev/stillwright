@@ -328,3 +328,18 @@ fn design_runs_a_column_file() {
     assert!(text.contains("McCabe Thiele"), "{text}");
     assert!(text.contains("stage        x        y"), "{text}");
 }
+
+#[test]
+fn trays_sizes_both_ends() {
+    let (code, text) = run(&["trays", "examples/depentaniser.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("sized to 80% of flood"), "{text}");
+    assert!(text.lines().any(|l| l.starts_with("top ")), "{text}");
+    assert!(text.lines().any(|l| l.starts_with("bottom ")), "{text}");
+    assert!(
+        text.lines().last().unwrap().starts_with("diameter "),
+        "{text}"
+    );
+    let (code, _) = run(&["trays", "examples/depentaniser.toml", "--spacing", "3 in"]);
+    assert_eq!(code, 2);
+}

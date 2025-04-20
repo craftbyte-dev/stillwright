@@ -18,6 +18,7 @@ pub mod shortcut;
 pub mod spec;
 pub mod svg;
 pub mod thermo;
+pub mod trays;
 pub mod units;
 pub mod vle;
 

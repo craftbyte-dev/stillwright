@@ -18,6 +18,7 @@ use crate::spec;
 pub use crate::spec::{parse_reflux, Reflux};
 use crate::svg;
 use crate::thermo;
+use crate::trays;
 use crate::units;
 use crate::vle::Mixture;
 
@@ -121,6 +122,20 @@ enum Command {
         /// Print every McCabe Thiele stage of a binary
         #[arg(long)]
         steps: bool,
+    },
+    /// Size sieve trays for the column in a description file
+    Trays {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Tray spacing
+        #[arg(long, default_value = "600 mm")]
+        spacing: String,
+        /// Fraction of flood to design to
+        #[arg(long, default_value_t = 0.8)]
+        flood: f64,
+        /// System factor for foaming, 1 for a non foaming system
+        #[arg(long, default_value_t = 1.0)]
+        system_factor: f64,
     },
     /// Read a column description and summarise it
     Info {
@@ -389,6 +404,51 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
             write_out(out, &design_text(&col, &d, steps))?;
+            Ok(0)
+        }
+        Command::Trays {
+            file,
+            spacing,
+            flood,
+            system_factor,
+        } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            let ts = units::length(&spacing)?;
+            let (top, bottom) = trays::loads(&col, &d)?;
+            let a = trays::size(&top, ts, flood, system_factor)?;
+            let b = trays::size(&bottom, ts, flood, system_factor)?;
+            let chosen = trays::standard_diameter(a.diameter.max(b.diameter));
+            let mut s = format!(
+                "{}: sieve trays at {} mm spacing, sized to {}% of flood\n",
+                col.name,
+                tidy(ts * 1000.0),
+                tidy(flood * 100.0)
+            );
+            s += &format!(
+                "{:<8} {:>8} {:>8} {:>9} {:>11} {:>10} {:>9}\n",
+                "section",
+                "F_LV",
+                "C_sb m/s",
+                "flood m/s",
+                "downcomer %",
+                "diameter m",
+                "at chosen"
+            );
+            for (name, load, sz) in [("top", &top, &a), ("bottom", &bottom, &b)] {
+                s += &format!(
+                    "{:<8} {:>8.4} {:>8.4} {:>9.3} {:>11.1} {:>10.3} {:>8.0}%\n",
+                    name,
+                    sz.flow_parameter,
+                    sz.csb,
+                    sz.u_flood,
+                    sz.downcomer_fraction * 100.0,
+                    sz.diameter,
+                    100.0 * trays::percent_flood(load, ts, chosen, system_factor)
+                );
+            }
+            s += &format!("diameter {} m\n", tidy(chosen));
+            write_out(out, &s)?;
             Ok(0)
         }
         Command::Info { file } => {
