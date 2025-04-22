@@ -102,3 +102,68 @@ fn the_benzene_column_loads_are_heavier_at_the_bottom() {
     assert!(a.diameter > 1.0 && a.diameter < 3.5, "{}", a.diameter);
     assert!(b.flow_parameter > a.flow_parameter);
 }
+
+use stillwright::trays::Layout;
+
+#[test]
+fn the_layout_areas_add_up() {
+    let t = Layout::standard(2.0, 0.6, 0.12);
+    close(t.area(), std::f64::consts::PI, 1e-12);
+    close(t.net_area() + t.downcomer_area(), t.area(), 1e-12);
+    close(t.active_area(), t.area() * 0.76, 1e-12);
+    close(t.hole_area(), 0.1 * t.active_area(), 1e-12);
+    assert!(t.validate().is_ok());
+}
+
+#[test]
+fn the_weir_length_matches_the_handbook_ratio() {
+    // a downcomer of 12 percent of the area has a weir about 0.77 of the diameter
+    let t = Layout::standard(2.0, 0.6, 0.12);
+    close(t.weir_length() / 2.0, 0.77, 0.01);
+    // and of 10 percent about 0.73
+    let t = Layout::standard(1.0, 0.6, 0.10);
+    close(t.weir_length(), 0.727, 0.01);
+    // the chord cuts off exactly the downcomer
+    let a = t.chord_angle();
+    close((a - a.sin()) / (2.0 * std::f64::consts::PI), 0.10, 1e-9);
+}
+
+#[test]
+fn a_silly_layout_is_refused() {
+    let mut t = Layout::standard(2.0, 0.6, 0.12);
+    t.weir_height = 0.4;
+    assert!(t.validate().is_err());
+    let mut t = Layout::standard(2.0, 0.6, 0.12);
+    t.hole_fraction = 0.5;
+    assert!(t.validate().is_err());
+    assert!(Layout::standard(2.0, 0.6, 0.6).validate().is_err());
+}
+
+#[test]
+fn the_weir_crest_follows_francis() {
+    // 10 kg/s of 800 kg/m3 liquid over a 1.2 m weir: 750 x (0.0104)^(2/3) = 35.7 mm
+    let how = trays::weir_crest(10.0, 800.0, 1.2);
+    close(how, 0.750 * (10.0f64 / 960.0).powf(2.0 / 3.0), 1e-12);
+    assert!((how - 0.0357).abs() < 0.0005, "{how}");
+}
+
+#[test]
+fn the_weep_constant_rises_with_the_clear_liquid() {
+    assert!(trays::weep_constant(0.0) < trays::weep_constant(0.05));
+    // Sinnott reads 30.6 at 59 mm
+    assert!((trays::weep_constant(0.059) - 30.6).abs() < 0.2);
+    assert!(trays::weep_constant(0.5) < 31.5);
+}
+
+#[test]
+fn a_tray_with_too_many_holes_weeps_at_turndown() {
+    let l = load();
+    let s = trays::size(&l, 0.6, 0.8, 1.0).unwrap();
+    let mut t = Layout::standard(s.diameter, 0.6, s.downcomer_fraction);
+    let fine = trays::weeping(&t, &l, 0.7);
+    assert!(!fine.weeps(), "{fine:?}");
+    t.hole_fraction = 0.2;
+    let open = trays::weeping(&t, &l, 0.3);
+    assert!(open.weeps(), "{open:?}");
+    assert!(open.hole_velocity < fine.hole_velocity);
+}

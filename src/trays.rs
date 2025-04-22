@@ -159,3 +159,143 @@ pub fn loads(col: &Column, d: &Summary) -> Result<(Load, Load)> {
         },
     ))
 }
+
+/// The layout of one sieve tray.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Layout {
+    /// Tower diameter, m.
+    pub diameter: f64,
+    /// Tray spacing, m.
+    pub spacing: f64,
+    /// Downcomer share of the tower area.
+    pub downcomer_fraction: f64,
+    /// Outlet weir height, m.
+    pub weir_height: f64,
+    /// Hole diameter, m.
+    pub hole_diameter: f64,
+    /// Plate thickness, m.
+    pub plate_thickness: f64,
+    /// Hole area as a share of the active area.
+    pub hole_fraction: f64,
+}
+
+impl Layout {
+    /// A common starting layout: 50 mm weirs, 5 mm holes in 3 mm plate, holes a tenth of the
+    /// active area.
+    pub fn standard(diameter: f64, spacing: f64, downcomer_fraction: f64) -> Self {
+        Layout {
+            diameter,
+            spacing,
+            downcomer_fraction,
+            weir_height: 0.05,
+            hole_diameter: 0.005,
+            plate_thickness: 0.003,
+            hole_fraction: 0.1,
+        }
+    }
+
+    /// Tower cross section, m2.
+    pub fn area(&self) -> f64 {
+        PI * self.diameter * self.diameter / 4.0
+    }
+
+    /// One downcomer, m2.
+    pub fn downcomer_area(&self) -> f64 {
+        self.downcomer_fraction * self.area()
+    }
+
+    /// Area open to vapour above the tray, the tower less one downcomer, m2.
+    pub fn net_area(&self) -> f64 {
+        self.area() - self.downcomer_area()
+    }
+
+    /// Bubbling area, the tower less the downcomer and the seal area opposite, m2.
+    pub fn active_area(&self) -> f64 {
+        self.area() - 2.0 * self.downcomer_area()
+    }
+
+    /// Total hole area, m2.
+    pub fn hole_area(&self) -> f64 {
+        self.hole_fraction * self.active_area()
+    }
+
+    /// The angle the downcomer chord subtends at the tower centre, radians.
+    pub fn chord_angle(&self) -> f64 {
+        // segment area over circle area is (theta - sin theta) / (2 pi)
+        let f = self.downcomer_fraction;
+        crate::numeric::brent(
+            "weir chord",
+            |t| (t - t.sin()) / (2.0 * PI) - f,
+            1e-6,
+            PI,
+            1e-12,
+        )
+        .unwrap_or(PI)
+    }
+
+    /// Outlet weir length, m: the chord that cuts off the downcomer.
+    pub fn weir_length(&self) -> f64 {
+        self.diameter * (self.chord_angle() / 2.0).sin()
+    }
+
+    /// Check the layout makes geometric sense.
+    pub fn validate(&self) -> Result<()> {
+        let ok = self.diameter > 0.0
+            && (0.05..=0.4).contains(&self.downcomer_fraction)
+            && self.weir_height > 0.0
+            && self.weir_height < self.spacing / 2.0
+            && self.hole_diameter > 0.0
+            && self.plate_thickness > 0.0
+            && (0.04..=0.2).contains(&self.hole_fraction);
+        if ok {
+            Ok(())
+        } else {
+            Err(Error::spec(
+                "a tray layout needs a positive diameter, a downcomer of 5 to 40% of the area, \
+                 a weir below half the spacing and holes of 4 to 20% of the active area",
+            ))
+        }
+    }
+}
+
+/// Height of liquid crest over the outlet weir by the Francis formula, m.
+pub fn weir_crest(liquid_mass: f64, rho_l: f64, weir_length: f64) -> f64 {
+    750.0 * (liquid_mass / (rho_l * weir_length)).powf(2.0 / 3.0) / 1000.0
+}
+
+/// Eduljee's weep point constant for a clear liquid height (weir plus crest) in metres: a
+/// curve through the chart as reproduced in Sinnott, rising from 28 toward 31.5.
+pub fn weep_constant(clear_liquid: f64) -> f64 {
+    31.5 - 3.6 * (-0.022 * clear_liquid * 1000.0).exp()
+}
+
+/// The hole velocity below which a tray weeps, m/s.
+pub fn weep_velocity(layout: &Layout, liquid_mass: f64, rho_l: f64, rho_v: f64) -> f64 {
+    let how = weir_crest(liquid_mass, rho_l, layout.weir_length());
+    let k2 = weep_constant(layout.weir_height + how);
+    (k2 - 0.90 * (25.4 - layout.hole_diameter * 1000.0)) / rho_v.sqrt()
+}
+
+/// The weeping check at a turndown: the share of the design loads the tray must still run at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Weeping {
+    /// Hole velocity at turndown, m/s.
+    pub hole_velocity: f64,
+    /// Hole velocity below which the tray weeps, m/s.
+    pub weep_velocity: f64,
+}
+
+impl Weeping {
+    pub fn weeps(&self) -> bool {
+        self.hole_velocity < self.weep_velocity
+    }
+}
+
+/// Weeping at `turndown` times the design loads.
+pub fn weeping(layout: &Layout, load: &Load, turndown: f64) -> Weeping {
+    let lw = load.liquid_mass() * turndown;
+    Weeping {
+        hole_velocity: load.vapour_volume() * turndown / layout.hole_area(),
+        weep_velocity: weep_velocity(layout, lw, load.props.rho_l, load.props.rho_v),
+    }
+}
