@@ -167,3 +167,70 @@ fn a_tray_with_too_many_holes_weeps_at_turndown() {
     assert!(open.weeps(), "{open:?}");
     assert!(open.hole_velocity < fine.hole_velocity);
 }
+
+#[test]
+fn the_orifice_coefficient_reads_0_84_at_the_usual_point() {
+    let mut t = Layout::standard(2.0, 0.6, 0.12);
+    t.plate_thickness = t.hole_diameter;
+    close(trays::orifice_coefficient(&t), 0.84, 1e-12);
+    t.plate_thickness = 4.0 * t.hole_diameter;
+    assert_eq!(trays::orifice_coefficient(&t), 0.95);
+}
+
+#[test]
+fn the_heads_add_to_the_pressure_drop() {
+    let l = load();
+    let s = trays::size(&l, 0.6, 0.8, 1.0).unwrap();
+    let t = Layout::standard(s.diameter, 0.6, s.downcomer_fraction);
+    let h = trays::hydraulics(&t, &l, 0.7, 1.0);
+    close(h.head, h.dry + t.weir_height + h.crest + h.residual, 1e-12);
+    close(h.pressure_drop, 9.81 * h.head * 620.0, 1e-9);
+    close(h.residual, 12.5 / 620.0, 1e-12);
+    // a light hydrocarbon tray drops about 0.4 to 1 kPa
+    assert!(
+        h.pressure_drop > 300.0 && h.pressure_drop < 1200.0,
+        "{}",
+        h.pressure_drop
+    );
+    close(h.flood, 0.8, 1e-9);
+    assert!(h.problems().is_empty(), "{:?}", h.problems());
+}
+
+#[test]
+fn a_heavy_liquid_load_backs_up_the_downcomer() {
+    let mut l = load();
+    l.liquid = 3000.0;
+    let s = trays::size(&l, 0.45, 0.8, 1.0).unwrap();
+    let t = Layout::standard(s.diameter, 0.45, 0.1);
+    let h = trays::hydraulics(&t, &l, 0.7, 1.0);
+    let problems = h.problems().join("; ");
+    assert!(problems.contains("downcomer"), "{problems}");
+}
+
+#[test]
+fn an_undersized_tower_reports_flooding() {
+    let l = load();
+    let s = trays::size(&l, 0.6, 0.8, 1.0).unwrap();
+    let t = Layout::standard(s.diameter * 0.85, 0.6, s.downcomer_fraction);
+    let h = trays::hydraulics(&t, &l, 0.7, 1.0);
+    assert!(h.flood > 1.0);
+    assert!(h.problems()[0].contains("of flood"), "{:?}", h.problems());
+}
+
+#[test]
+fn the_chosen_open_area_stops_weeping_with_the_least_margin() {
+    let l = load();
+    let s = trays::size(&l, 0.6, 0.8, 1.0).unwrap();
+    let mut t = Layout::standard(s.diameter, 0.6, s.downcomer_fraction);
+    let f = trays::open_area_for(&t, &[&l], 0.6).unwrap();
+    t.hole_fraction = f;
+    assert!(!trays::weeping(&t, &l, 0.6).weeps());
+    t.hole_fraction = f + 0.01;
+    if f + 0.01 <= 0.15 {
+        assert!(trays::weeping(&t, &l, 0.6).weeps());
+    }
+    // a vapour so thin that even the fewest holes weep
+    let mut thin = l;
+    thin.vapour = 20.0;
+    assert_eq!(trays::open_area_for(&t, &[&thin], 0.5), None);
+}

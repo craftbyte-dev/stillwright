@@ -299,3 +299,116 @@ pub fn weeping(layout: &Layout, load: &Load, turndown: f64) -> Weeping {
         weep_velocity: weep_velocity(layout, lw, load.props.rho_l, load.props.rho_v),
     }
 }
+
+/// The orifice coefficient of the holes, from the hole share and plate thickness over hole
+/// diameter; a fit to the familiar chart, 0.84 at a tenth open in plate as thick as the hole.
+pub fn orifice_coefficient(layout: &Layout) -> f64 {
+    let ratio = layout.plate_thickness / layout.hole_diameter;
+    (0.70 + 0.4 * layout.hole_fraction + 0.10 * ratio).min(0.95)
+}
+
+/// The hydraulic state of one tray.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hydraulics {
+    /// Fraction of flood.
+    pub flood: f64,
+    /// Heads in metres of clear liquid: dry plate, weir crest, residual, total.
+    pub dry: f64,
+    pub crest: f64,
+    pub residual: f64,
+    pub head: f64,
+    /// Pressure drop across the tray, Pa.
+    pub pressure_drop: f64,
+    /// Clear liquid backed up in the downcomer and the most it may hold, m.
+    pub backup: f64,
+    pub backup_limit: f64,
+    /// Liquid residence time in the downcomer, s.
+    pub residence: f64,
+    pub weeping: Weeping,
+}
+
+/// The shortest downcomer residence time that lets vapour disengage, s.
+pub const MIN_RESIDENCE: f64 = 3.0;
+/// The most flood a tray should run at.
+pub const MAX_FLOOD: f64 = 0.85;
+
+impl Hydraulics {
+    /// Everything about the tray a designer should look at, in words.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.flood > MAX_FLOOD {
+            out.push(format!("runs at {:.0}% of flood", self.flood * 100.0));
+        }
+        if self.weeping.weeps() {
+            out.push(format!(
+                "weeps at turndown: holes at {:.1} m/s against a weep point of {:.1} m/s",
+                self.weeping.hole_velocity, self.weeping.weep_velocity
+            ));
+        }
+        if self.backup > self.backup_limit {
+            out.push(format!(
+                "downcomer backs up {:.0} mm against a limit of {:.0} mm",
+                self.backup * 1000.0,
+                self.backup_limit * 1000.0
+            ));
+        }
+        if self.residence < MIN_RESIDENCE {
+            out.push(format!(
+                "downcomer residence of {:.1} s is under {MIN_RESIDENCE} s",
+                self.residence
+            ));
+        }
+        out
+    }
+}
+
+/// Work out the hydraulics of a tray carrying `load`, checking weeping at `turndown`.
+pub fn hydraulics(layout: &Layout, load: &Load, turndown: f64, system_factor: f64) -> Hydraulics {
+    let rho_l = load.props.rho_l;
+    let rho_v = load.props.rho_v;
+    let lw = layout.weir_length();
+    let uh = load.vapour_volume() / layout.hole_area();
+    let c0 = orifice_coefficient(layout);
+    let dry = 0.051 * (uh / c0).powi(2) * rho_v / rho_l;
+    let crest = weir_crest(load.liquid_mass(), rho_l, lw);
+    let residual = 12.5 / rho_l;
+    let head = dry + layout.weir_height + crest + residual;
+    // liquid leaves the downcomer under an apron set 10 mm below the weir
+    let apron = (layout.weir_height - 0.010).max(0.010);
+    let under = load.liquid_mass() / (rho_l * lw * apron);
+    let h_dc = 0.166 * under * under;
+    let backup = layout.weir_height + crest + head + h_dc;
+    Hydraulics {
+        flood: percent_flood(load, layout.spacing, layout.diameter, system_factor),
+        dry,
+        crest,
+        residual,
+        head,
+        pressure_drop: 9.81 * head * rho_l,
+        backup,
+        backup_limit: 0.5 * (layout.spacing + layout.weir_height),
+        residence: layout.downcomer_area() * backup * rho_l / load.liquid_mass(),
+        weeping: weeping(layout, load, turndown),
+    }
+}
+
+/// The largest hole share, in half percent steps between 4 and 15 percent, at which no
+/// section weeps at `turndown`. The weep point does not depend on the hole share, so the
+/// limit comes straight from the vapour at turndown over the weep velocity. `None` when even
+/// 4 percent weeps.
+pub fn open_area_for(layout: &Layout, loads: &[&Load], turndown: f64) -> Option<f64> {
+    let limit = loads
+        .iter()
+        .map(|l| {
+            let w = weep_velocity(
+                layout,
+                l.liquid_mass() * turndown,
+                l.props.rho_l,
+                l.props.rho_v,
+            );
+            l.vapour_volume() * turndown / (layout.active_area() * w)
+        })
+        .fold(f64::INFINITY, f64::min);
+    let stepped = (limit * 200.0 + 1e-9).floor() / 200.0;
+    (stepped >= 0.04).then_some(stepped.min(0.15))
+}

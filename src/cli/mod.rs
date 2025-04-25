@@ -136,6 +136,18 @@ enum Command {
         /// System factor for foaming, 1 for a non foaming system
         #[arg(long, default_value_t = 1.0)]
         system_factor: f64,
+        /// Share of the design loads the trays must still handle without weeping
+        #[arg(long, default_value_t = 0.7)]
+        turndown: f64,
+        /// Outlet weir height
+        #[arg(long, default_value = "50 mm")]
+        weir: String,
+        /// Hole diameter
+        #[arg(long, default_value = "5 mm")]
+        hole: String,
+        /// Hole area as a share of the active area; chosen to stop weeping if left out
+        #[arg(long)]
+        open: Option<f64>,
     },
     /// Read a column description and summarise it
     Info {
@@ -411,6 +423,10 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             spacing,
             flood,
             system_factor,
+            turndown,
+            weir,
+            hole,
+            open,
         } => {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
@@ -447,9 +463,47 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                     100.0 * trays::percent_flood(load, ts, chosen, system_factor)
                 );
             }
-            s += &format!("diameter {} m\n", tidy(chosen));
+            let mut layout =
+                trays::Layout::standard(chosen, ts, a.downcomer_fraction.max(b.downcomer_fraction));
+            layout.weir_height = units::length(&weir)?;
+            layout.hole_diameter = units::length(&hole)?;
+            let open = match open {
+                Some(f) => f,
+                None => trays::open_area_for(&layout, &[&top, &bottom], turndown).unwrap_or(0.04),
+            };
+            layout.hole_fraction = open;
+            layout.validate()?;
+            s += &format!(
+                "diameter {} m, weir {:.3} m long and {} mm high, {} mm holes over {}% of the active area\n",
+                tidy(chosen),
+                layout.weir_length(),
+                tidy(layout.weir_height * 1000.0),
+                tidy(layout.hole_diameter * 1000.0),
+                tidy(open * 100.0)
+            );
+            s += &format!(
+                "{:<8} {:>9} {:>9} {:>10} {:>11} {:>8}\n",
+                "section", "dP Pa", "head mm", "backup mm", "residence s", "weep at"
+            );
+            let mut problems = Vec::new();
+            for (name, load) in [("top", &top), ("bottom", &bottom)] {
+                let h = trays::hydraulics(&layout, load, turndown, system_factor);
+                s += &format!(
+                    "{:<8} {:>9.0} {:>9.1} {:>10.0} {:>11.1} {:>6.1} m/s\n",
+                    name,
+                    h.pressure_drop,
+                    h.head * 1000.0,
+                    h.backup * 1000.0,
+                    h.residence,
+                    h.weeping.weep_velocity
+                );
+                problems.extend(h.problems().into_iter().map(|p| format!("{name} tray {p}")));
+            }
+            for p in &problems {
+                s += &format!("check: {p}\n");
+            }
             write_out(out, &s)?;
-            Ok(0)
+            Ok(if problems.is_empty() { 0 } else { 3 })
         }
         Command::Info { file } => {
             let col = spec::load(&file)?;
