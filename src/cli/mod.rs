@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use crate::azeotrope;
 use crate::component::{self, Component};
 use crate::design;
+use crate::efficiency;
 use crate::energy;
 use crate::error::{Error, Result};
 use crate::flash;
@@ -148,6 +149,9 @@ enum Command {
         /// Hole area as a share of the active area; chosen to stop weeping if left out
         #[arg(long)]
         open: Option<f64>,
+        /// Overall tray efficiency; O'Connell's if left out
+        #[arg(long)]
+        efficiency: Option<f64>,
     },
     /// Read a column description and summarise it
     Info {
@@ -427,6 +431,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             weir,
             hole,
             open,
+            efficiency,
         } => {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
@@ -499,6 +504,29 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                 );
                 problems.extend(h.problems().into_iter().map(|p| format!("{name} tray {p}")));
             }
+            let oc = efficiency::oconnell(&col, &d)?;
+            let e = efficiency.unwrap_or(oc.overall);
+            let h = efficiency::height(
+                d.stages,
+                d.feed_stage,
+                e,
+                ts,
+                efficiency::Allowances::default(),
+            )?;
+            s += &match efficiency {
+                Some(_) => format!("overall efficiency {} as given", tidy(e)),
+                None => format!(
+                    "O'Connell efficiency {:.2} (alpha {:.2}, viscosity {:.3} mPa s at {:.1} C)",
+                    e,
+                    oc.alpha,
+                    oc.viscosity,
+                    oc.t_mean - units::ZERO_CELSIUS
+                ),
+            };
+            s += &format!(
+                ": {} real trays, feed on tray {}, {:.1} m tangent to tangent\n",
+                h.trays, h.feed_tray, h.height
+            );
             for p in &problems {
                 s += &format!("check: {p}\n");
             }

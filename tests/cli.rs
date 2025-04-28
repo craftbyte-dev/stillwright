@@ -364,3 +364,17 @@ fn trays_reports_hydraulics_and_flags_a_weeping_tray() {
     assert_eq!(code, 3, "{text}");
     assert!(text.contains("check: top tray weeps at turndown"), "{text}");
 }
+
+#[test]
+fn trays_turns_stages_into_real_trays() {
+    let (_, text) = run(&["trays", "examples/benzene-toluene.toml"]);
+    assert!(text.contains("O'Connell efficiency 0."), "{text}");
+    assert!(text.contains("real trays, feed on tray"), "{text}");
+    let (_, text) = run(&[
+        "trays",
+        "examples/benzene-toluene.toml",
+        "--efficiency",
+        "0.5",
+    ]);
+    assert!(text.contains("overall efficiency 0.5 as given"), "{text}");
+}
