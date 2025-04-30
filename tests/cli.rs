@@ -378,3 +378,23 @@ fn trays_turns_stages_into_real_trays() {
     ]);
     assert!(text.contains("overall efficiency 0.5 as given"), "{text}");
 }
+
+#[test]
+fn pressure_chooses_the_operating_pressures() {
+    let (code, text) = run(&["pressure", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("total condenser on the cooling medium"),
+        "{text}"
+    );
+    assert!(text.contains("reflux drum 202 kPa"), "{text}");
+    let args = [
+        "pressure",
+        "examples/benzene-toluene.toml",
+        "--max-bottom",
+        "90 C",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("held down to the bottoms limit"), "{text}");
+}

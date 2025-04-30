@@ -14,6 +14,7 @@ use crate::energy;
 use crate::error::{Error, Result};
 use crate::flash;
 use crate::mccabe;
+use crate::pressure;
 use crate::shortcut;
 use crate::spec;
 pub use crate::spec::{parse_reflux, Reflux};
@@ -152,6 +153,26 @@ enum Command {
         /// Overall tray efficiency; O'Connell's if left out
         #[arg(long)]
         efficiency: Option<f64>,
+    },
+    /// Choose the operating pressure for the column in a description file
+    Pressure {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Cooling medium supply temperature
+        #[arg(long, default_value = "30 C")]
+        coolant: String,
+        /// Temperature approach in the condenser, kelvin
+        #[arg(long, default_value_t = 10.0)]
+        approach: f64,
+        /// Pressure drop per real tray
+        #[arg(long, default_value = "0.7 kPa")]
+        tray_drop: String,
+        /// Real trays; estimated from the stages at 60% efficiency if left out
+        #[arg(long)]
+        trays: Option<usize>,
+        /// Hottest the bottoms may boil
+        #[arg(long)]
+        max_bottom: Option<String>,
     },
     /// Read a column description and summarise it
     Info {
@@ -532,6 +553,51 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             }
             write_out(out, &s)?;
             Ok(if problems.is_empty() { 0 } else { 3 })
+        }
+        Command::Pressure {
+            file,
+            coolant,
+            approach,
+            tray_drop,
+            trays,
+            max_bottom,
+        } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            let n = trays.unwrap_or(((d.stages - 1.0) / 0.6).ceil() as usize);
+            let basis = pressure::Basis {
+                coolant: units::temperature(&coolant)?,
+                approach,
+                tray_drop: units::pressure(&tray_drop)?,
+                max_bottom: max_bottom.as_deref().map(units::temperature).transpose()?,
+                ..pressure::Basis::default()
+            };
+            let xd = crate::numeric::normalise(&d.d)?;
+            let xb = crate::numeric::normalise(&d.b)?;
+            let ch = pressure::choose(&col.mix, &xd, &xb, n, basis)?;
+            let c = |t: f64| t - units::ZERO_CELSIUS;
+            let mut s = format!(
+                "{}: distillate condenses at {:.1} C under {} kPa\n",
+                col.name,
+                c(basis.coolant + basis.approach),
+                tidy(ch.condensing)
+            );
+            s += &format!(
+                "{}, reflux drum {} kPa, top {} kPa, reboiler {} kPa over {} trays\n",
+                ch.condenser.describe(),
+                tidy(ch.reflux_drum),
+                tidy(ch.top),
+                tidy(ch.bottom),
+                n
+            );
+            s += &format!("bottoms boil at {:.1} C", c(ch.t_bottom));
+            s += if ch.held_down {
+                ", held down to the bottoms limit\n"
+            } else {
+                "\n"
+            };
+            write_out(out, &s)?;
+            Ok(0)
         }
         Command::Info { file } => {
             let col = spec::load(&file)?;

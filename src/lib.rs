@@ -14,6 +14,7 @@ pub mod error;
 pub mod flash;
 pub mod mccabe;
 pub mod numeric;
+pub mod pressure;
 pub mod props;
 pub mod shortcut;
 pub mod spec;
