@@ -398,3 +398,24 @@ fn pressure_chooses_the_operating_pressures() {
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("held down to the bottoms limit"), "{text}");
 }
+
+#[test]
+fn utilities_prices_the_column() {
+    let (code, text) = run(&["utilities", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("low pressure steam at 350 kPa gauge"),
+        "{text}"
+    );
+    assert!(text.contains("running cost "), "{text}");
+    // the overhead condenses at 86 C at 1.2 bar; water at 80 C leaves no approach
+    let args = [
+        "utilities",
+        "examples/benzene-toluene.toml",
+        "--water-in",
+        "80 C",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 3, "{text}");
+    assert!(text.contains("refrigerant"), "{text}");
+}

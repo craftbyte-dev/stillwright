@@ -22,6 +22,7 @@ use crate::svg;
 use crate::thermo;
 use crate::trays;
 use crate::units;
+use crate::utilities;
 use crate::vle::Mixture;
 
 #[derive(Parser, Debug)]
@@ -173,6 +174,23 @@ enum Command {
         /// Hottest the bottoms may boil
         #[arg(long)]
         max_bottom: Option<String>,
+    },
+    /// Cooling water, steam and their yearly cost for the column in a description file
+    Utilities {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Price of a tonne of steam
+        #[arg(long, default_value_t = 25.0)]
+        steam_price: f64,
+        /// Price of a cubic metre of cooling water
+        #[arg(long, default_value_t = 0.05)]
+        water_price: f64,
+        /// Hours run in a year
+        #[arg(long, default_value_t = 8000.0)]
+        hours: f64,
+        /// Cooling water supply temperature
+        #[arg(long, default_value = "30 C")]
+        water_in: String,
     },
     /// Read a column description and summarise it
     Info {
@@ -598,6 +616,46 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             };
             write_out(out, &s)?;
             Ok(0)
+        }
+        Command::Utilities {
+            file,
+            steam_price,
+            water_price,
+            hours,
+            water_in,
+        } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            let prices = utilities::Prices {
+                steam: steam_price,
+                water: water_price,
+                hours,
+                water_in: units::temperature(&water_in)?,
+                ..utilities::Prices::default()
+            };
+            let u = utilities::draw(&d.duties, prices)?;
+            let mut s = format!("{}\n", col.name);
+            s += &duty_lines(&d.duties);
+            s += &format!("cooling water {} m3/h\n", tidy(u.water));
+            if let Some(l) = u.steam_level {
+                s += &format!(
+                    "{} at {} kPa gauge ({:.1} C): {} kg/h\n",
+                    l.name,
+                    tidy(l.gauge),
+                    l.temperature() - units::ZERO_CELSIUS,
+                    tidy(u.steam)
+                );
+            }
+            s += &format!(
+                "running cost {} a year over {} hours\n",
+                tidy(u.cost.round()),
+                tidy(hours)
+            );
+            for n in &u.notes {
+                s += &format!("check: {n}\n");
+            }
+            write_out(out, &s)?;
+            Ok(if u.notes.is_empty() { 0 } else { 3 })
         }
         Command::Info { file } => {
             let col = spec::load(&file)?;
