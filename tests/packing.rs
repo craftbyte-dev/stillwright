@@ -71,6 +71,21 @@ fn water_floods_a_25_mm_ring_bed_at_a_few_metres_a_second() {
 }
 
 #[test]
+fn a_light_vapour_floods_by_pressure_drop_before_the_eckert_curve() {
+    let l = water_like();
+    let p = packing::find("pall 38").unwrap();
+    let eckert = packing::eckert_velocity(&l, &p);
+    let by_drop = packing::pressure_drop_velocity(&l, &p);
+    assert!(by_drop < eckert, "{by_drop} {eckert}");
+    assert_eq!(packing::flood_velocity(&l, &p), by_drop);
+    // at that velocity the bed loses exactly the flood pressure drop
+    let s = packing::size(&l, &p, 0.5).unwrap();
+    let flooded = s.diameter * 0.5f64.sqrt();
+    let dp = packing::pressure_drop(&l, &p, flooded);
+    close(dp, packing::flood_pressure_drop(&p), 1e-6);
+}
+
+#[test]
 fn a_sized_bed_runs_at_its_design_fraction() {
     let l = water_like();
     let p = packing::find("pall 38").unwrap();
@@ -78,4 +93,58 @@ fn a_sized_bed_runs_at_its_design_fraction() {
     close(packing::percent_flood(&l, &p, s.diameter), 0.7, 1e-9);
     close(s.area * 0.7 * s.u_flood, l.vapour_volume(), 1e-9);
     assert!(packing::size(&l, &p, 1.0).is_err());
+}
+
+#[test]
+fn hetp_follows_the_rules_of_thumb() {
+    close(
+        packing::hetp(&packing::find("pall 25").unwrap()),
+        0.45,
+        1e-12,
+    );
+    close(
+        packing::hetp(&packing::find("pall 50").unwrap()),
+        0.9,
+        1e-12,
+    );
+    close(packing::hetp(&packing::find("250 45").unwrap()), 0.5, 1e-12);
+    close(packing::hetp(&packing::find("500 45").unwrap()), 0.3, 1e-12);
+    // a steeper corrugation trades efficiency for capacity
+    let steep = packing::find("250 60").unwrap();
+    assert!(packing::hetp(&steep) > 0.5);
+}
+
+#[test]
+fn kister_and_gill_put_a_38_mm_ring_bed_near_a_kilopascal_a_metre_at_flood() {
+    let p = packing::find("pall 38").unwrap();
+    let want = 0.12 * 28f64.powf(0.7) * 249.089 / 0.3048;
+    close(packing::flood_pressure_drop(&p), want, 1e-9);
+    assert!(want > 900.0 && want < 1100.0, "{want}");
+}
+
+#[test]
+fn robbins_pressure_drop_rises_with_the_vapour_and_toward_flood() {
+    let l = water_like();
+    let p = packing::find("pall 38").unwrap();
+    let s = packing::size(&l, &p, 0.7).unwrap();
+    let at = packing::pressure_drop(&l, &p, s.diameter);
+    // an ordinary operating bed loses 100 to 600 Pa/m
+    assert!(at > 80.0 && at < 700.0, "{at}");
+    let tight = packing::pressure_drop(&l, &p, s.diameter * 0.9);
+    assert!(tight > at);
+    assert!(at < packing::flood_pressure_drop(&p));
+}
+
+#[test]
+fn beds_split_at_the_feed_and_at_the_height_limit() {
+    let p = packing::find("pall 50").unwrap();
+    let b = packing::beds(&p, 21.0, 9);
+    close(b.rectifying, 8.0 * 0.9, 1e-12);
+    close(b.stripping, 12.0 * 0.9, 1e-12);
+    assert_eq!(b.rectifying_beds, 2);
+    assert_eq!(b.stripping_beds, 2);
+    close(b.total(), 20.0 * 0.9, 1e-12);
+    let short = packing::beds(&p, 3.0, 1);
+    assert_eq!(short.rectifying_beds, 1);
+    assert_eq!(short.rectifying, 0.0);
 }

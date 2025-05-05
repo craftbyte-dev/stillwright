@@ -14,6 +14,7 @@ use crate::energy;
 use crate::error::{Error, Result};
 use crate::flash;
 use crate::mccabe;
+use crate::packing;
 use crate::pressure;
 use crate::shortcut;
 use crate::spec;
@@ -191,6 +192,17 @@ enum Command {
         /// Cooling water supply temperature
         #[arg(long, default_value = "30 C")]
         water_in: String,
+    },
+    /// Size a packed column for the column in a description file
+    Packing {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// The packing, by a fragment of its catalogue name; "list" prints the catalogue
+        #[arg(long, default_value = "pall 38")]
+        packing: String,
+        /// Fraction of flood to design to
+        #[arg(long, default_value_t = 0.7)]
+        flood: f64,
     },
     /// Read a column description and summarise it
     Info {
@@ -657,6 +669,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             write_out(out, &s)?;
             Ok(if u.notes.is_empty() { 0 } else { 3 })
         }
+        Command::Packing {
+            file,
+            packing: name,
+            flood,
+        } => packing_command(&file, &name, flood, out),
         Command::Info { file } => {
             let col = spec::load(&file)?;
             write_out(out, &info(&col)?)?;
@@ -1147,4 +1164,102 @@ fn design_text(col: &spec::Column, d: &design::Summary, steps: bool) -> String {
         }
     }
     s
+}
+
+fn packing_command(
+    file: &std::path::Path,
+    name: &str,
+    flood: f64,
+    out: &mut dyn Write,
+) -> Result<u8> {
+    if name == "list" {
+        let mut s = format!(
+            "{:<36} {:>8} {:>9} {:>7}\n",
+            "packing", "Fp 1/m", "a m2/m3", "HETP m"
+        );
+        for p in packing::CATALOGUE {
+            s += &format!(
+                "{:<36} {:>8.0} {:>9.0} {:>7.2}\n",
+                p.name,
+                p.fp,
+                p.area,
+                packing::hetp(p)
+            );
+        }
+        write_out(out, &s)?;
+        return Ok(0);
+    }
+    let col = spec::load(file)?;
+    let p = packing::find(name)?;
+    let d = design::run(&col)?;
+    let (top, bottom) = trays::loads(&col, &d)?;
+    let a = packing::size(&top, &p, flood)?;
+    let b = packing::size(&bottom, &p, flood)?;
+    let chosen = trays::standard_diameter(a.diameter.max(b.diameter));
+    let beds = packing::beds(&p, d.stages, d.feed_stage);
+    let mut s = format!(
+        "{}: {}, sized to {}% of flood\n",
+        col.name,
+        p.name,
+        tidy(flood * 100.0)
+    );
+    s += &format!(
+        "{:<8} {:>8} {:>10} {:>10} {:>9} {:>9}\n",
+        "section", "F_LV", "flood m/s", "diameter m", "at chosen", "dP Pa/m"
+    );
+    let mut problems = Vec::new();
+    let mut drop = 0.0;
+    for (sec, load, sz, height) in [
+        ("top", &top, &a, beds.rectifying),
+        ("bottom", &bottom, &b, beds.stripping),
+    ] {
+        let dp = packing::pressure_drop(load, &p, chosen);
+        drop += dp * height;
+        s += &format!(
+            "{:<8} {:>8.4} {:>10.3} {:>10.3} {:>8.0}% {:>9.0}\n",
+            sec,
+            sz.flow_parameter,
+            sz.u_flood,
+            sz.diameter,
+            100.0 * packing::percent_flood(load, &p, chosen),
+            dp
+        );
+        let wetting =
+            load.liquid_volume() * 3600.0 / (std::f64::consts::PI * chosen * chosen / 4.0);
+        if wetting < packing::min_wetting(&p) {
+            problems.push(format!(
+                "{sec} liquid rate of {wetting:.2} m3/m2h is below the {} this packing needs to wet",
+                packing::min_wetting(&p)
+            ));
+        }
+    }
+    s += &format!(
+        "diameter {} m, HETP {:.2} m: {:.1} m above the feed in {}, {:.1} m below in {}\n",
+        tidy(chosen),
+        packing::hetp(&p),
+        beds.rectifying,
+        plural(beds.rectifying_beds, "bed"),
+        beds.stripping,
+        plural(beds.stripping_beds, "bed")
+    );
+    s += &format!(
+        "packed height {:.1} m, pressure drop {:.1} kPa; {:.0} Pa/m at flood\n",
+        beds.total(),
+        drop / 1000.0,
+        packing::flood_pressure_drop(&p)
+    );
+    for p in &problems {
+        s += &format!("check: {p}\n");
+    }
+    write_out(out, &s)?;
+    Ok(if problems.is_empty() { 0 } else { 3 })
+}
+
+/// "1 bed", "2 beds".
+pub fn plural(n: usize, word: &str) -> String {
+    if n == 1 {
+        format!("1 {word}")
+    } else {
+        format!("{n} {word}s")
+    }
 }

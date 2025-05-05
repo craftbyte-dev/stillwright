@@ -419,3 +419,38 @@ fn utilities_prices_the_column() {
     assert_eq!(code, 3, "{text}");
     assert!(text.contains("refrigerant"), "{text}");
 }
+
+#[test]
+fn packing_sizes_a_bed_and_lists_the_catalogue() {
+    let (code, text) = run(&["packing", "examples/benzene-toluene.toml"]);
+    assert!(code == 0 || code == 3, "{text}");
+    assert!(
+        text.contains("metal pall rings 38 mm, sized to 70% of flood"),
+        "{text}"
+    );
+    assert!(text.contains("packed height"), "{text}");
+    let (code, text) = run(&[
+        "packing",
+        "examples/benzene-toluene.toml",
+        "--packing",
+        "list",
+    ]);
+    assert_eq!(code, 0);
+    assert!(text.lines().count() > 12, "{text}");
+    let (code, text) = run(&[
+        "packing",
+        "examples/benzene-toluene.toml",
+        "--packing",
+        "pall",
+    ]);
+    assert_eq!(code, 2);
+    assert!(text.contains("matches 4 packings"), "{text}");
+}
+
+#[test]
+fn plurals_read_naturally() {
+    use stillwright::cli::plural;
+    assert_eq!(plural(1, "bed"), "1 bed");
+    assert_eq!(plural(2, "bed"), "2 beds");
+    assert_eq!(plural(0, "tray"), "0 trays");
+}
