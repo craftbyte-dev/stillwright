@@ -17,6 +17,7 @@ pub mod numeric;
 pub mod packing;
 pub mod pressure;
 pub mod props;
+pub mod rigorous;
 pub mod shortcut;
 pub mod spec;
 pub mod svg;

@@ -41,3 +41,22 @@ fn normalise_scales_and_refuses() {
     assert!(normalise(&[1.0, -0.5]).is_err());
     assert!(normalise(&[1.0, f64::NAN]).is_err());
 }
+
+#[test]
+fn thomas_solves_a_small_system() {
+    use stillwright::numeric::thomas;
+    // 2x - y = 1, -x + 2y - z = 0, -y + 2z = 1 has x = y = z = 1
+    let x = thomas(
+        &[0.0, -1.0, -1.0],
+        &[2.0, 2.0, 2.0],
+        &[-1.0, -1.0, 0.0],
+        &[1.0, 0.0, 1.0],
+    )
+    .unwrap();
+    for v in x {
+        close(v, 1.0, 1e-12);
+    }
+    assert!(thomas(&[0.0], &[0.0], &[0.0], &[1.0]).is_none());
+    assert!(thomas(&[0.0, 1.0], &[1.0], &[0.0], &[1.0]).is_none());
+    assert_eq!(thomas(&[0.0], &[4.0], &[0.0], &[2.0]).unwrap(), vec![0.5]);
+}

@@ -131,3 +131,34 @@ pub fn normalise(v: &[f64]) -> Result<Vec<f64>> {
     }
     Ok(v.iter().map(|x| x / sum).collect())
 }
+
+/// Solve a tridiagonal system a[j] x[j-1] + b[j] x[j] + c[j] x[j+1] = d[j] by the Thomas
+/// algorithm. `a[0]` and the last `c` are ignored. Returns `None` on a zero pivot.
+pub fn thomas(a: &[f64], b: &[f64], c: &[f64], d: &[f64]) -> Option<Vec<f64>> {
+    let n = b.len();
+    if n == 0 || a.len() != n || c.len() != n || d.len() != n {
+        return None;
+    }
+    let mut cp = vec![0.0; n];
+    let mut dp = vec![0.0; n];
+    let mut pivot = b[0];
+    if pivot == 0.0 {
+        return None;
+    }
+    cp[0] = c[0] / pivot;
+    dp[0] = d[0] / pivot;
+    for j in 1..n {
+        pivot = b[j] - a[j] * cp[j - 1];
+        if pivot == 0.0 || !pivot.is_finite() {
+            return None;
+        }
+        cp[j] = if j + 1 < n { c[j] / pivot } else { 0.0 };
+        dp[j] = (d[j] - a[j] * dp[j - 1]) / pivot;
+    }
+    let mut x = vec![0.0; n];
+    x[n - 1] = dp[n - 1];
+    for j in (0..n - 1).rev() {
+        x[j] = dp[j] - cp[j] * x[j + 1];
+    }
+    Some(x)
+}

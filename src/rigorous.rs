@@ -1,0 +1,207 @@
+//! Stage by stage simulation of a column by Wang and Henke's bubble point method.
+//!
+//! Stages run from 1 at the top (a total condenser, whose liquid is split into reflux and
+//! distillate) to N at the bottom (a partial reboiler). The feed joins stage `feed_stage`,
+//! its liquid with the liquid there and its vapour with the vapour leaving it. With the flows
+//! fixed, the component balances on every stage form one tridiagonal system per component;
+//! solving them gives the liquid compositions, and the bubble points of those liquids give the
+//! next stage temperatures. Here the flows follow constant molal overflow.
+
+// the stage balances index several parallel tables by stage and component at once
+#![allow(clippy::needless_range_loop)]
+
+use crate::error::{Error, Result};
+use crate::numeric::{normalise, thomas};
+use crate::vle::Mixture;
+
+/// What the simulated column is.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Setup {
+    /// Stages including the condenser and the reboiler.
+    pub stages: usize,
+    /// The stage the feed joins, counted from 1 at the condenser.
+    pub feed_stage: usize,
+    /// Feed, kmol/h, its mole fractions and its q value.
+    pub feed: f64,
+    pub z: Vec<f64>,
+    pub q: f64,
+    /// Distillate, kmol/h, and reflux ratio.
+    pub distillate: f64,
+    pub reflux: f64,
+    /// Pressure at the condenser and the drop per stage below it, kPa.
+    pub p_top: f64,
+    pub p_drop: f64,
+}
+
+impl Setup {
+    fn validate(&self, n_comp: usize) -> Result<()> {
+        if self.stages < 3 {
+            return Err(Error::spec(
+                "a column needs a condenser, a reboiler and a stage between",
+            ));
+        }
+        if self.feed_stage < 2 || self.feed_stage >= self.stages {
+            return Err(Error::spec(format!(
+                "the feed must join a stage between the condenser and the reboiler, 2 to {}",
+                self.stages - 1
+            )));
+        }
+        if self.z.len() != n_comp {
+            return Err(Error::spec("the feed needs one fraction per component"));
+        }
+        if !(self.distillate > 0.0 && self.distillate < self.feed) {
+            return Err(Error::spec(
+                "the distillate must lie between nothing and the whole feed",
+            ));
+        }
+        if !(self.reflux.is_finite() && self.reflux > 0.0) || self.p_top <= 0.0 || self.p_drop < 0.0
+        {
+            return Err(Error::spec(
+                "the reflux, top pressure and stage drop must be positive",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Pressure on stage `j` (from 1), kPa.
+    pub fn pressure(&self, j: usize) -> f64 {
+        self.p_top + self.p_drop * (j as f64 - 1.0)
+    }
+}
+
+/// A converged column.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Profile {
+    /// Stage temperatures, K, top first.
+    pub t: Vec<f64>,
+    /// Stage pressures, kPa.
+    pub p: Vec<f64>,
+    /// Liquid and vapour leaving each stage, kmol/h; the condenser sends no vapour up.
+    pub l: Vec<f64>,
+    pub v: Vec<f64>,
+    /// Liquid and vapour mole fractions per stage.
+    pub x: Vec<Vec<f64>>,
+    pub y: Vec<Vec<f64>>,
+    /// Component flows in the distillate and the bottoms, kmol/h.
+    pub d: Vec<f64>,
+    pub b: Vec<f64>,
+    pub iterations: usize,
+}
+
+/// Flows under constant molal overflow: liquid leaving each stage and vapour leaving each.
+fn cmo_flows(s: &Setup) -> (Vec<f64>, Vec<f64>) {
+    let n = s.stages;
+    let f = s.feed_stage - 1;
+    let lr = s.reflux * s.distillate;
+    let vr = lr + s.distillate;
+    let bottoms = s.feed - s.distillate;
+    let mut l = vec![0.0; n];
+    let mut v = vec![0.0; n];
+    for j in 0..n {
+        l[j] = if j < f { lr } else { lr + s.q * s.feed };
+        v[j] = if j == 0 {
+            0.0
+        } else if j < f {
+            vr
+        } else {
+            vr - (1.0 - s.q) * s.feed
+        };
+    }
+    l[n - 1] = bottoms;
+    (l, v)
+}
+
+/// The most passes before giving up.
+pub const LIMIT: usize = 300;
+
+/// Simulate a column with constant molal overflow.
+pub fn simulate(mix: &Mixture, s: &Setup) -> Result<Profile> {
+    s.validate(mix.len())?;
+    let z = normalise(&s.z)?;
+    let (l, v) = cmo_flows(s);
+    if v.iter().skip(1).any(|v| *v <= 0.0) {
+        return Err(Error::spec(
+            "the vapour runs out below the feed: raise the reflux",
+        ));
+    }
+    solve(mix, s, &z, l, v)
+}
+
+pub(crate) fn solve(
+    mix: &Mixture,
+    s: &Setup,
+    z: &[f64],
+    l: Vec<f64>,
+    v: Vec<f64>,
+) -> Result<Profile> {
+    let n = s.stages;
+    let c = mix.len();
+    let f = s.feed_stage - 1;
+    let p: Vec<f64> = (1..=n).map(|j| s.pressure(j)).collect();
+    // start from a straight line between the feed's dew and bubble points
+    let top = mix.dew_t(z, p[0])?.t;
+    let bottom = mix.bubble_t(z, p[n - 1])?.t;
+    let mut t: Vec<f64> = (0..n)
+        .map(|j| top + (bottom - top) * j as f64 / (n - 1) as f64)
+        .collect();
+    let mut x: Vec<Vec<f64>> = vec![z.to_vec(); n];
+    for it in 1..=LIMIT {
+        let k: Vec<Vec<f64>> = (0..n).map(|j| mix.k_values(&x[j], t[j], p[j])).collect();
+        let mut raw = vec![vec![0.0; c]; n];
+        for i in 0..c {
+            let mut a = vec![0.0; n];
+            let mut b = vec![0.0; n];
+            let mut cc = vec![0.0; n];
+            let mut d = vec![0.0; n];
+            for j in 0..n {
+                a[j] = if j > 0 { l[j - 1] } else { 0.0 };
+                let draw = if j == 0 { s.distillate } else { 0.0 };
+                let up = if j == 0 { 0.0 } else { v[j] * k[j][i] };
+                b[j] = -(l[j] + draw + up);
+                cc[j] = if j + 1 < n {
+                    v[j + 1] * k[j + 1][i]
+                } else {
+                    0.0
+                };
+                d[j] = if j == f { -s.feed * z[i] } else { 0.0 };
+            }
+            let col = thomas(&a, &b, &cc, &d)
+                .ok_or_else(|| Error::range("the stage balances could not be solved"))?;
+            for j in 0..n {
+                raw[j][i] = col[j].max(0.0);
+            }
+        }
+        let mut change = 0.0;
+        for j in 0..n {
+            x[j] = normalise(&raw[j])?;
+            let e = mix.bubble_t(&x[j], p[j])?;
+            change += (e.t - t[j]).powi(2);
+            t[j] = e.t;
+        }
+        if change < 1e-10 * n as f64 {
+            let y: Vec<Vec<f64>> = (0..n)
+                .map(|j| {
+                    let kj = mix.k_values(&x[j], t[j], p[j]);
+                    normalise(&kj.iter().zip(&x[j]).map(|(k, x)| k * x).collect::<Vec<_>>())
+                })
+                .collect::<Result<_>>()?;
+            let d: Vec<f64> = x[0].iter().map(|x| x * s.distillate).collect();
+            let b: Vec<f64> = x[n - 1].iter().map(|x| x * l[n - 1]).collect();
+            return Ok(Profile {
+                t,
+                p,
+                l,
+                v,
+                x,
+                y,
+                d,
+                b,
+                iterations: it,
+            });
+        }
+    }
+    Err(Error::NoConvergence {
+        what: "the stage to stage simulation",
+        iterations: LIMIT,
+    })
+}
