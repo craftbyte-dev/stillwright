@@ -5,13 +5,16 @@
 //! its liquid with the liquid there and its vapour with the vapour leaving it. With the flows
 //! fixed, the component balances on every stage form one tridiagonal system per component;
 //! solving them gives the liquid compositions, and the bubble points of those liquids give the
-//! next stage temperatures. Here the flows follow constant molal overflow.
+//! next stage temperatures. The flows either follow constant molal overflow or come from the
+//! stage energy balances, solved for the vapour leaving each stage once the temperatures and
+//! compositions of a pass are known.
 
 // the stage balances index several parallel tables by stage and component at once
 #![allow(clippy::needless_range_loop)]
 
 use crate::error::{Error, Result};
 use crate::numeric::{normalise, thomas};
+use crate::thermo;
 use crate::vle::Mixture;
 
 /// What the simulated column is.
@@ -85,6 +88,9 @@ pub struct Profile {
     /// Component flows in the distillate and the bottoms, kmol/h.
     pub d: Vec<f64>,
     pub b: Vec<f64>,
+    /// Condenser and reboiler duties, kW.
+    pub condenser: f64,
+    pub reboiler: f64,
     pub iterations: usize,
 }
 
@@ -124,16 +130,81 @@ pub fn simulate(mix: &Mixture, s: &Setup) -> Result<Profile> {
             "the vapour runs out below the feed: raise the reflux",
         ));
     }
-    solve(mix, s, &z, l, v)
+    solve(mix, s, &z, l, v, false)
+}
+
+/// Simulate a column with flows from the stage energy balances.
+pub fn simulate_energy(mix: &Mixture, s: &Setup) -> Result<Profile> {
+    s.validate(mix.len())?;
+    let z = normalise(&s.z)?;
+    let (l, v) = cmo_flows(s);
+    if v.iter().skip(1).any(|v| *v <= 0.0) {
+        return Err(Error::spec(
+            "the vapour runs out below the feed: raise the reflux",
+        ));
+    }
+    solve(mix, s, &z, l, v, true)
+}
+
+/// Enthalpy of the feed from its q value, kJ/kmol.
+fn feed_enthalpy(mix: &Mixture, s: &Setup, z: &[f64]) -> Result<f64> {
+    let p = s.pressure(s.feed_stage);
+    let h_l = thermo::liquid(mix, z, mix.bubble_t(z, p)?.t);
+    let h_v = thermo::vapour(mix, z, mix.dew_t(z, p)?.t);
+    Ok(h_v - s.q * (h_v - h_l))
+}
+
+/// Liquid and vapour enthalpies of every stage, kJ/kmol.
+fn enthalpies(mix: &Mixture, t: &[f64], x: &[Vec<f64>], p: &[f64]) -> Result<(Vec<f64>, Vec<f64>)> {
+    let mut h = Vec::with_capacity(t.len());
+    let mut hv = Vec::with_capacity(t.len());
+    for j in 0..t.len() {
+        let k = mix.k_values(&x[j], t[j], p[j]);
+        let y = normalise(&k.iter().zip(&x[j]).map(|(k, x)| k * x).collect::<Vec<_>>())?;
+        h.push(thermo::liquid(mix, &x[j], t[j]));
+        hv.push(thermo::vapour(mix, &y, t[j]));
+    }
+    Ok((h, hv))
+}
+
+/// New flows from the energy balances: the vapour into each stage from the stage above's
+/// balance, worked down the column, and the liquid from the total balance.
+fn energy_flows(s: &Setup, h: &[f64], hv: &[f64], hf: f64) -> Result<(Vec<f64>, Vec<f64>)> {
+    let n = s.stages;
+    let f = s.feed_stage - 1;
+    let fed = |j: usize| if j >= f { s.feed } else { 0.0 };
+    let mut v = vec![0.0; n];
+    v[1] = (s.reflux + 1.0) * s.distillate;
+    for j in 1..n - 1 {
+        // balance on stage j, written for the vapour arriving from stage j + 1
+        let here = if j == f { s.feed } else { 0.0 };
+        let rhs =
+            (fed(j) - s.distillate) * h[j] - (fed(j - 1) - s.distillate) * h[j - 1] - here * hf;
+        let next = (rhs - v[j] * (h[j - 1] - hv[j])) / (hv[j + 1] - h[j]);
+        if !(next.is_finite() && next > 0.0) {
+            return Err(Error::spec(
+                "the energy balance leaves no vapour on a stage: raise the reflux or warm the feed",
+            ));
+        }
+        v[j + 1] = next;
+    }
+    let mut l = vec![0.0; n];
+    for j in 0..n - 1 {
+        l[j] = v[j + 1] + fed(j) - s.distillate;
+    }
+    l[n - 1] = s.feed - s.distillate;
+    Ok((l, v))
 }
 
 pub(crate) fn solve(
     mix: &Mixture,
     s: &Setup,
     z: &[f64],
-    l: Vec<f64>,
-    v: Vec<f64>,
+    mut l: Vec<f64>,
+    mut v: Vec<f64>,
+    energy: bool,
 ) -> Result<Profile> {
+    let hf = feed_enthalpy(mix, s, z)?;
     let n = s.stages;
     let c = mix.len();
     let f = s.feed_stage - 1;
@@ -178,7 +249,24 @@ pub(crate) fn solve(
             change += (e.t - t[j]).powi(2);
             t[j] = e.t;
         }
+        if energy {
+            let (h, hv) = enthalpies(mix, &t, &x, &p)?;
+            let (nl, nv) = energy_flows(s, &h, &hv, hf)?;
+            let shift: f64 = nv
+                .iter()
+                .zip(&v)
+                .skip(1)
+                .map(|(a, b)| ((a - b) / b).powi(2))
+                .sum();
+            change += shift;
+            l = nl;
+            v = nv;
+        }
         if change < 1e-10 * n as f64 {
+            let (h, hv) = enthalpies(mix, &t, &x, &p)?;
+            let condenser = (v[1] * hv[1] - (l[0] + s.distillate) * h[0]) / 3600.0;
+            let reboiler =
+                condenser + (s.distillate * h[0] + l[n - 1] * h[n - 1] - s.feed * hf) / 3600.0;
             let y: Vec<Vec<f64>> = (0..n)
                 .map(|j| {
                     let kj = mix.k_values(&x[j], t[j], p[j]);
@@ -196,6 +284,8 @@ pub(crate) fn solve(
                 y,
                 d,
                 b,
+                condenser,
+                reboiler,
                 iterations: it,
             });
         }

@@ -183,3 +183,58 @@ fn a_bad_setup_is_refused() {
     };
     assert!(rigorous::simulate(&m, &starved).is_err());
 }
+
+#[test]
+fn energy_balanced_flows_close_the_column_energy() {
+    use stillwright::thermo;
+    let m = bt();
+    let s = setup();
+    let p = rigorous::simulate_energy(&m, &s).unwrap();
+    // the distillate and bottoms leave as saturated liquids
+    let hf = thermo::liquid(&m, &s.z, m.bubble_t(&s.z, 101.325).unwrap().t);
+    let hd = thermo::liquid(&m, &p.x[0], p.t[0]);
+    let hb = thermo::liquid(&m, &p.x[13], p.t[13]);
+    let into = 100.0 * hf / 3600.0 + p.reboiler;
+    let out = 50.0 * hd / 3600.0 + 50.0 * hb / 3600.0 + p.condenser;
+    close(into, out, 1e-6);
+    for i in 0..2 {
+        close(p.d[i] + p.b[i], 50.0, 1e-6);
+    }
+}
+
+#[test]
+fn toluenes_larger_heat_of_vaporisation_thins_the_vapour_toward_the_bottom() {
+    let m = bt();
+    let p = rigorous::simulate_energy(&m, &setup()).unwrap();
+    // under constant molar overflow both sections carry 150 kmol/h of vapour; with energy
+    // balances the toluene rich bottom stages carry less, as heats of vaporisation demand
+    close(p.v[1], 150.0, 1e-9);
+    assert!(p.v[13] < p.v[7], "{:?}", p.v);
+    assert!(p.v[13] < 150.0 && p.v[13] > 120.0, "{}", p.v[13]);
+    close(p.l[13], 50.0, 1e-12);
+    // and the liquid follows the vapour by the total balance
+    close(p.l[12] - p.v[13], 50.0, 1e-9);
+}
+
+#[test]
+fn the_energy_simulation_lands_near_the_constant_overflow_one() {
+    let m = bt();
+    let a = rigorous::simulate(&m, &setup()).unwrap();
+    let b = rigorous::simulate_energy(&m, &setup()).unwrap();
+    assert!(
+        (a.x[0][0] - b.x[0][0]).abs() < 0.02,
+        "{} {}",
+        a.x[0][0],
+        b.x[0][0]
+    );
+    // the duties of the constant overflow run use its own flows
+    assert!((a.condenser - b.condenser).abs() / b.condenser < 0.05);
+}
+
+#[test]
+fn a_subcooled_feed_raises_the_reboiler_duty() {
+    let m = bt();
+    let warm = rigorous::simulate_energy(&m, &setup()).unwrap();
+    let cold = rigorous::simulate_energy(&m, &Setup { q: 1.15, ..setup() }).unwrap();
+    assert!(cold.reboiler > warm.reboiler);
+}
