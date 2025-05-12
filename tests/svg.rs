@@ -95,3 +95,22 @@ fn the_mccabe_diagram_draws_every_stage() {
     let got = pts[2 * d.feed_stage];
     assert!((got.1 - want.1).abs() < 0.1, "{got:?} against {want:?}");
 }
+
+#[test]
+fn the_profile_draws_one_line_per_component_and_the_temperature() {
+    let names = vec!["benzene".to_string(), "toluene".to_string()];
+    let x = vec![
+        vec![0.95, 0.05],
+        vec![0.7, 0.3],
+        vec![0.3, 0.7],
+        vec![0.05, 0.95],
+    ];
+    let t = vec![81.0, 86.0, 98.0, 108.0];
+    let text = svg::profile(&names, &x, &t, "a column");
+    assert_eq!(text.matches("<polyline").count(), 3);
+    assert!(text.contains(">benzene<") && text.contains(">toluene<"));
+    assert!(text.contains(" C</text>"));
+    // a flat profile still draws a temperature scale
+    let flat = svg::profile(&names, &x, &[80.0; 4], "flat");
+    assert!(flat.contains(" C</text>"));
+}

@@ -101,3 +101,26 @@ fn conversion_across_kinds_is_refused() {
     assert!(units::convert("10 ft", "C").is_err());
     assert!(units::convert("10 ft", "marks").is_err());
 }
+
+#[test]
+fn pressure_differences_allow_zero_and_ignore_gauge() {
+    assert_eq!(units::pressure_difference("0 kPa").unwrap(), 0.0);
+    close(
+        units::pressure_difference("0.1 psi").unwrap(),
+        0.6894757,
+        1e-9,
+    );
+    close(
+        units::pressure_difference("1 inH2O").unwrap(),
+        0.249089,
+        1e-12,
+    );
+    close(
+        units::pressure_difference("100 mmH2O").unwrap(),
+        0.980665,
+        1e-12,
+    );
+    close(units::pressure_difference("7 mbar").unwrap(), 0.7, 1e-12);
+    assert!(units::pressure_difference("1 psig").is_err());
+    assert!(units::pressure_difference("-1 kPa").is_err());
+}

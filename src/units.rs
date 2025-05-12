@@ -95,6 +95,29 @@ pub fn pressure(text: &str) -> Result<f64> {
     Ok(kpa)
 }
 
+/// A pressure difference in kPa, such as a drop across a tray: zero is allowed and gauge
+/// units mean nothing here.
+pub fn pressure_difference(text: &str) -> Result<f64> {
+    let (v, unit) = read("a pressure difference", text)?;
+    let kpa = match unit.to_ascii_lowercase().as_str() {
+        "kpa" => v,
+        "pa" => v / 1000.0,
+        "bar" => v * 100.0,
+        "mbar" => v / 10.0,
+        "psi" => v * PSI,
+        "mmhg" | "torr" => v * ATMOSPHERE / 760.0,
+        "mmh2o" | "mmwc" => v * 9.806_65e-3,
+        "inh2o" | "inwc" => v * 0.249_089,
+        _ => return Err(unknown("a pressure difference", unit)),
+    };
+    if kpa < 0.0 {
+        return Err(Error::range(format!(
+            "{text} is a negative pressure difference"
+        )));
+    }
+    Ok(kpa)
+}
+
 /// A molar flow in kmol/h.
 pub fn molar_flow(text: &str) -> Result<f64> {
     let (v, unit) = read("a molar flow", text)?;

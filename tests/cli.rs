@@ -454,3 +454,47 @@ fn plurals_read_naturally() {
     assert_eq!(plural(2, "bed"), "2 beds");
     assert_eq!(plural(0, "tray"), "0 trays");
 }
+
+#[test]
+fn rigorous_simulates_the_designed_column() {
+    let dir = std::env::temp_dir().join(format!("stillwright-rig-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let svg = dir.join("profile.svg");
+    let args = [
+        "rigorous",
+        "examples/benzene-toluene.toml",
+        "--svg",
+        svg.to_str().unwrap(),
+    ];
+    let (code, text) = run(&args);
+    assert!(code == 0 || code == 3, "{text}");
+    assert!(text.contains("energy balanced"), "{text}");
+    assert!(text.contains("benzene to the distillate"), "{text}");
+    let drawing = std::fs::read_to_string(&svg).unwrap();
+    assert!(drawing.contains("temperature"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let args = [
+        "rigorous",
+        "examples/depentaniser.toml",
+        "--constant-overflow",
+        "--stage-drop",
+        "0 kPa",
+    ];
+    let (code, text) = run(&args);
+    assert!(code == 0 || code == 3, "{text}");
+    assert!(text.contains("constant molal overflow"), "{text}");
+}
+
+#[test]
+fn a_starved_column_reports_falling_short_of_its_recoveries() {
+    let args = [
+        "rigorous",
+        "examples/benzene-toluene.toml",
+        "--stages",
+        "8",
+        "--feed-stage",
+        "4",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 3, "{text}");
+}

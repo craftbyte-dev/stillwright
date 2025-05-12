@@ -139,6 +139,36 @@ impl Plot {
         ));
     }
 
+    /// Tick labels down the right edge for a second scale running from `lo` at the bottom of
+    /// the plot to `hi` at the top.
+    pub fn right_axis(&mut self, lo: f64, hi: f64, step: f64, name: &str) {
+        if !(hi > lo && step > 0.0) {
+            return;
+        }
+        let first = (lo / step).ceil() as i64;
+        let last = (hi / step).floor() as i64;
+        for i in first..=last {
+            let v = i as f64 * step;
+            let frac = (v - lo) / (hi - lo);
+            let y = self.y.0 + frac * (self.y.1 - self.y.0);
+            let (right, b) = self.at(self.x.1, y);
+            self.body.push(format!(
+                "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" fill=\"{RED}\">{}</text>",
+                right + 6.0,
+                b + 4.0,
+                trim(v)
+            ));
+        }
+        let (right, top) = self.at(self.x.1, self.y.1);
+        let (_, bottom) = self.at(self.x.1, self.y.0);
+        let mid = 0.5 * (top + bottom);
+        self.body.push(format!(
+            "<text x=\"{x:.1}\" y=\"{mid:.1}\" font-size=\"13\" text-anchor=\"middle\" fill=\"{RED}\" transform=\"rotate(90 {x:.1} {mid:.1})\">{}</text>",
+            escape(name),
+            x = right + 40.0,
+        ));
+    }
+
     /// The finished document with a title across the top.
     pub fn finish(self, title: &str) -> String {
         format!(
@@ -192,5 +222,61 @@ pub fn mccabe(curve: &[(f64, f64)], d: &Design, spec: &Spec, title: &str) -> Str
         p.dot(x, x, INK);
         p.label(x + 0.01, x - 0.03, label, INK);
     }
+    p.finish(title)
+}
+
+/// Colours for one line per component, cycled.
+pub const SERIES: [&str; 6] = [BLUE, GREEN, "#8a4fb5", "#c27c0e", "#127a8a", GREY];
+
+/// A column profile: liquid fraction of each component down the stages, with the stage
+/// temperatures against a second scale on the right.
+pub fn profile(names: &[String], x: &[Vec<f64>], t_celsius: &[f64], title: &str) -> String {
+    let n = x.len();
+    // stage 1 at the top: plot stage numbers downward by negating them
+    let mut p = Plot::new(720.0, 560.0, (0.0, 1.0), (-(n as f64), -1.0));
+    p.axes((0.1, 1.0e9), ("liquid mole fraction", "stage from the top"));
+    for j in (0..n).step_by((n / 10).max(1)) {
+        let (left, b) = p.at(0.0, -((j + 1) as f64));
+        p.body.push(format!(
+            "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"11\" text-anchor=\"end\" fill=\"{INK}\">{}</text>",
+            left - 6.0,
+            b + 4.0,
+            j + 1
+        ));
+    }
+    for (i, name) in names.iter().enumerate() {
+        let colour = SERIES[i % SERIES.len()];
+        let pts: Vec<(f64, f64)> = (0..n).map(|j| (x[j][i], -((j + 1) as f64))).collect();
+        p.line(&pts, colour, 2.0, false);
+        let (lx, ly) = pts[n / 2];
+        p.label(lx.clamp(0.02, 0.8), ly, name, colour);
+    }
+    let lo = t_celsius.iter().cloned().fold(f64::INFINITY, f64::min);
+    let hi = t_celsius.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let (lo, hi) = if hi - lo < 1.0 {
+        (lo - 1.0, hi + 1.0)
+    } else {
+        (lo, hi)
+    };
+    // temperature drawn on the composition axis: lo at the left edge, hi at the right
+    let pts: Vec<(f64, f64)> = (0..n)
+        .map(|j| ((t_celsius[j] - lo) / (hi - lo), -((j + 1) as f64)))
+        .collect();
+    p.line(&pts, RED, 1.5, true);
+    p.label(0.82, -1.0 - 0.04 * n as f64, "temperature", RED);
+    p.right_axis(-(n as f64), -1.0, 1.0e9, "stage");
+    let step = ((hi - lo) / 5.0).max(1.0).round();
+    let mut q = String::new();
+    let mut v = (lo / step).ceil() * step;
+    while v <= hi {
+        let (sx, bottom) = p.at((v - lo) / (hi - lo), -(n as f64));
+        q += &format!(
+            "<text x=\"{sx:.1}\" y=\"{:.1}\" font-size=\"11\" text-anchor=\"middle\" fill=\"{RED}\">{} C</text>",
+            bottom + 30.0,
+            trim(v)
+        );
+        v += step;
+    }
+    p.body.push(q);
     p.finish(title)
 }

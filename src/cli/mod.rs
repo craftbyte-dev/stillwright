@@ -16,6 +16,7 @@ use crate::flash;
 use crate::mccabe;
 use crate::packing;
 use crate::pressure;
+use crate::rigorous;
 use crate::shortcut;
 use crate::spec;
 pub use crate::spec::{parse_reflux, Reflux};
@@ -204,11 +205,40 @@ enum Command {
         #[arg(long, default_value_t = 0.7)]
         flood: f64,
     },
+    /// Simulate the column stage by stage, starting from its design
+    Rigorous(RigorousArgs),
     /// Read a column description and summarise it
     Info {
         /// The column description, a TOML file
         file: std::path::PathBuf,
     },
+}
+
+#[derive(clap::Args, Debug)]
+struct RigorousArgs {
+    /// The column description, a TOML file
+    file: std::path::PathBuf,
+    /// Stages including the condenser and reboiler; the design's stages plus the condenser
+    #[arg(long)]
+    stages: Option<usize>,
+    /// Feed stage counted from the condenser; the design's feed stage if left out
+    #[arg(long)]
+    feed_stage: Option<usize>,
+    /// Distillate flow; the design's if left out
+    #[arg(long)]
+    distillate: Option<String>,
+    /// Reflux ratio L/D; the design's if left out
+    #[arg(long)]
+    reflux: Option<f64>,
+    /// Pressure drop per stage
+    #[arg(long, default_value = "0.7 kPa")]
+    stage_drop: String,
+    /// Keep the molar flows constant instead of balancing energy on every stage
+    #[arg(long)]
+    constant_overflow: bool,
+    /// Draw the profile into this SVG file
+    #[arg(long)]
+    svg: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -467,6 +497,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         }
         Command::Mccabe(args) => mccabe_command(&args, out),
         Command::Shortcut(args) => shortcut_command(&args, out),
+        Command::Rigorous(args) => rigorous_command(&args, out),
         Command::Design { file, steps } => {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
@@ -598,7 +629,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             let basis = pressure::Basis {
                 coolant: units::temperature(&coolant)?,
                 approach,
-                tray_drop: units::pressure(&tray_drop)?,
+                tray_drop: units::pressure_difference(&tray_drop)?,
                 max_bottom: max_bottom.as_deref().map(units::temperature).transpose()?,
                 ..pressure::Basis::default()
             };
@@ -1262,4 +1293,96 @@ pub fn plural(n: usize, word: &str) -> String {
     } else {
         format!("{n} {word}s")
     }
+}
+
+fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Result<u8> {
+    let col = spec::load(&args.file)?;
+    let d = design::run(&col)?;
+    let distillate = match &args.distillate {
+        Some(text) => units::molar_flow(text)?,
+        None => d.distillate(),
+    };
+    let setup = rigorous::Setup {
+        stages: args.stages.unwrap_or(d.whole_stages() + 1),
+        feed_stage: args.feed_stage.unwrap_or(d.feed_stage + 1),
+        feed: col.total_feed(),
+        z: col.z(),
+        q: d.q,
+        distillate,
+        reflux: args.reflux.unwrap_or(d.reflux),
+        p_top: col.p,
+        p_drop: units::pressure_difference(&args.stage_drop)?,
+    };
+    let p = if args.constant_overflow {
+        rigorous::simulate(&col.mix, &setup)?
+    } else {
+        rigorous::simulate_energy(&col.mix, &setup)?
+    };
+    let (lk, hk) = (col.keys.light, col.keys.heavy);
+    let names: Vec<String> = col.mix.components.iter().map(|c| c.name.clone()).collect();
+    let mut s = format!(
+        "{}: {} stages, feed on {}, distillate {} kmol/h, reflux {:.3}, {} in {} passes\n",
+        col.name,
+        setup.stages,
+        setup.feed_stage,
+        tidy(setup.distillate),
+        setup.reflux,
+        if args.constant_overflow {
+            "constant molal overflow"
+        } else {
+            "energy balanced"
+        },
+        p.iterations
+    );
+    s += &format!(
+        "{:>5} {:>8} {:>8} {:>9} {:>9} {:>9} {:>9}\n",
+        "stage",
+        "T C",
+        "P kPa",
+        "L kmol/h",
+        "V kmol/h",
+        short(&names[lk]),
+        short(&names[hk])
+    );
+    for j in 0..setup.stages {
+        s += &format!(
+            "{:>5} {:>8.2} {:>8.2} {:>9.2} {:>9.2} {:>9.4} {:>9.4}\n",
+            j + 1,
+            p.t[j] - units::ZERO_CELSIUS,
+            p.p[j],
+            p.l[j],
+            p.v[j],
+            p.x[j][lk],
+            p.x[j][hk]
+        );
+    }
+    let rec_l = p.d[lk] / col.feed[lk];
+    let rec_h = p.b[hk] / col.feed[hk];
+    s += &format!(
+        "{} to the distillate {:.2}% (asked {}%), {} to the bottoms {:.2}% (asked {}%)\n",
+        names[lk],
+        rec_l * 100.0,
+        tidy(col.keys.light_recovery * 100.0),
+        names[hk],
+        rec_h * 100.0,
+        tidy(col.keys.heavy_recovery * 100.0)
+    );
+    s += &format!(
+        "condenser {} kW, reboiler {} kW\n",
+        tidy(p.condenser),
+        tidy(p.reboiler)
+    );
+    if let Some(path) = &args.svg {
+        let t: Vec<f64> = p.t.iter().map(|t| t - units::ZERO_CELSIUS).collect();
+        save(path, &svg::profile(&names, &p.x, &t, &col.name))?;
+        s += &format!("profile written to {}\n", path.display());
+    }
+    write_out(out, &s)?;
+    let short_of = rec_l < col.keys.light_recovery - 1e-3 || rec_h < col.keys.heavy_recovery - 1e-3;
+    Ok(if short_of { 3 } else { 0 })
+}
+
+/// A component name cut to fit a narrow column.
+fn short(name: &str) -> String {
+    name.chars().take(9).collect()
 }
