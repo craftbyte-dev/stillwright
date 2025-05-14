@@ -5,6 +5,7 @@
 
 pub mod activity;
 pub mod azeotrope;
+pub mod batch;
 pub mod cli;
 pub mod component;
 pub mod design;
