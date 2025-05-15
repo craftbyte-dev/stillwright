@@ -498,3 +498,27 @@ fn a_starved_column_reports_falling_short_of_its_recoveries() {
     let (code, text) = run(&args);
     assert_eq!(code, 3, "{text}");
 }
+
+#[test]
+fn batch_runs_each_mode() {
+    let base = [
+        "batch", "benzene", "toluene", "--x0", "0.5", "--until", "0.2",
+    ];
+    let (code, text) = run(&base);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("simple distillation"), "{text}");
+    let mut reflux = base.to_vec();
+    reflux.extend(["--mode", "reflux", "--stages", "6"]);
+    let (code, text) = run(&reflux);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("6 stages at a reflux of 3"), "{text}");
+    let mut comp = base.to_vec();
+    comp.extend(["--mode", "composition", "--stages", "8"]);
+    let (code, text) = run(&comp);
+    assert_eq!(code, 2);
+    assert!(text.contains("--xd"), "{text}");
+    comp.extend(["--xd", "0.95", "--boilup", "40 kmol/h"]);
+    let (code, text) = run(&comp);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("h at 40 kmol/h"), "{text}");
+}

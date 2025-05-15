@@ -135,6 +135,21 @@ pub fn molar_flow(text: &str) -> Result<f64> {
     Ok(kmol_h)
 }
 
+/// An amount of substance in kmol.
+pub fn amount(text: &str) -> Result<f64> {
+    let (v, unit) = read("an amount", text)?;
+    let kmol = match unit.to_ascii_lowercase().as_str() {
+        "kmol" => v,
+        "mol" => v / 1000.0,
+        "lbmol" => v * LBMOL,
+        _ => return Err(unknown("an amount", unit)),
+    };
+    if kmol < 0.0 {
+        return Err(Error::range(format!("{text} is a negative amount")));
+    }
+    Ok(kmol)
+}
+
 /// A length in metres.
 pub fn length(text: &str) -> Result<f64> {
     let (v, unit) = read("a length", text)?;

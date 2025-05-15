@@ -124,3 +124,12 @@ fn pressure_differences_allow_zero_and_ignore_gauge() {
     assert!(units::pressure_difference("1 psig").is_err());
     assert!(units::pressure_difference("-1 kPa").is_err());
 }
+
+#[test]
+fn amounts_read_in_moles() {
+    close(units::amount("50 kmol").unwrap(), 50.0, 1e-12);
+    close(units::amount("2500 mol").unwrap(), 2.5, 1e-12);
+    close(units::amount("10 lbmol").unwrap(), 4.5359237, 1e-12);
+    assert!(units::amount("-1 kmol").is_err());
+    assert!(units::amount("3 kg").is_err());
+}

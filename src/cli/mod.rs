@@ -7,6 +7,7 @@ use std::io::Write;
 use clap::{Parser, Subcommand};
 
 use crate::azeotrope;
+use crate::batch;
 use crate::component::{self, Component};
 use crate::design;
 use crate::efficiency;
@@ -207,6 +208,8 @@ enum Command {
     },
     /// Simulate the column stage by stage, starting from its design
     Rigorous(RigorousArgs),
+    /// Batch distillation of a binary charge
+    Batch(BatchArgs),
     /// Read a column description and summarise it
     Info {
         /// The column description, a TOML file
@@ -239,6 +242,54 @@ struct RigorousArgs {
     /// Draw the profile into this SVG file
     #[arg(long)]
     svg: Option<std::path::PathBuf>,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum BatchMode {
+    /// A still with no column
+    Simple,
+    /// A column at constant reflux
+    Reflux,
+    /// A column holding the distillate composition
+    Composition,
+}
+
+#[derive(clap::Args, Debug)]
+struct BatchArgs {
+    /// The lighter component
+    light: String,
+    /// The heavier component
+    heavy: String,
+    /// The charge
+    #[arg(long, default_value = "100 kmol")]
+    charge: String,
+    /// Light fraction of the charge
+    #[arg(long)]
+    x0: f64,
+    /// Light fraction of the still when the run stops
+    #[arg(long)]
+    until: f64,
+    /// How the still is run
+    #[arg(long, value_enum, default_value_t = BatchMode::Simple)]
+    mode: BatchMode,
+    /// Equilibrium stages including the still
+    #[arg(long, default_value_t = 5)]
+    stages: usize,
+    /// Reflux ratio for a constant reflux run
+    #[arg(long, default_value_t = 3.0)]
+    reflux: f64,
+    /// Distillate fraction for a constant composition run
+    #[arg(long)]
+    xd: Option<f64>,
+    /// Vapour boiled up in the still, to time the run
+    #[arg(long, default_value = "20 kmol/h")]
+    boilup: String,
+    /// Pressure
+    #[arg(long, short, default_value = "1 atm")]
+    pressure: String,
+    /// Use Raoult's law even for a pair with a built in model
+    #[arg(long)]
+    ideal: bool,
 }
 
 #[derive(clap::Args, Debug)]
@@ -498,6 +549,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Mccabe(args) => mccabe_command(&args, out),
         Command::Shortcut(args) => shortcut_command(&args, out),
         Command::Rigorous(args) => rigorous_command(&args, out),
+        Command::Batch(args) => batch_command(&args, out),
         Command::Design { file, steps } => {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
@@ -1385,4 +1437,85 @@ fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Result<u8> {
 /// A component name cut to fit a narrow column.
 fn short(name: &str) -> String {
     name.chars().take(9).collect()
+}
+
+fn batch_command(args: &BatchArgs, out: &mut dyn Write) -> Result<u8> {
+    let mix = mixture(
+        component::find_all(&[&args.light, &args.heavy])?,
+        args.ideal,
+    );
+    let curve = mccabe::Curve {
+        mix: &mix,
+        p: units::pressure(&args.pressure)?,
+    };
+    let charge = units::amount(&args.charge)?;
+    let boilup = units::molar_flow(&args.boilup)?;
+    let (run, how) = match args.mode {
+        BatchMode::Simple => (
+            batch::rayleigh(&curve, charge, args.x0, args.until)?,
+            "simple distillation".to_string(),
+        ),
+        BatchMode::Reflux => (
+            batch::constant_reflux(
+                &curve,
+                charge,
+                args.x0,
+                args.until,
+                args.stages,
+                args.reflux,
+            )?,
+            format!(
+                "{} stages at a reflux of {}",
+                args.stages,
+                tidy(args.reflux)
+            ),
+        ),
+        BatchMode::Composition => {
+            let xd = args.xd.ok_or_else(|| {
+                Error::spec("a constant composition run needs the distillate fraction, --xd")
+            })?;
+            (
+                batch::constant_composition(&curve, charge, args.x0, args.until, args.stages, xd)?,
+                format!(
+                    "{} stages holding the distillate at {}",
+                    args.stages,
+                    tidy(xd)
+                ),
+            )
+        }
+    };
+    let mut s = format!(
+        "{} from {}: {}, charge {} kmol at {}\n",
+        mix.components[0].name,
+        mix.components[1].name,
+        how,
+        tidy(charge),
+        tidy(args.x0)
+    );
+    s += &format!(
+        "{:>10} {:>9} {:>12} {:>8}\n",
+        "still kmol", "x still", "x distillate", "reflux"
+    );
+    for p in run.points.iter().step_by(4) {
+        s += &format!(
+            "{:>10.3} {:>9.4} {:>12.4} {:>8.3}\n",
+            p.still, p.x_still, p.x_distillate, p.reflux
+        );
+    }
+    let end = run.last();
+    s += &format!(
+        "distillate {} kmol at an average {:.4}; {} kmol left at {}\n",
+        tidy(run.distillate),
+        run.x_distillate,
+        tidy(end.still),
+        tidy(end.x_still)
+    );
+    s += &format!(
+        "{} kmol boiled: {:.2} h at {} kmol/h\n",
+        tidy(run.boiled),
+        run.boiled / boilup,
+        tidy(boilup)
+    );
+    write_out(out, &s)?;
+    Ok(0)
 }

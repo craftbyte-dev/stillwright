@@ -129,3 +129,41 @@ fn bad_runs_are_refused() {
     assert!(batch::constant_reflux(&c, 100.0, 0.5, 0.2, 0, 3.0).is_err());
     assert!(batch::constant_reflux(&c, 100.0, 0.5, 0.2, 5, -1.0).is_err());
 }
+
+#[test]
+fn holding_the_distillate_needs_ever_more_reflux() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let r = batch::constant_composition(&c, 100.0, 0.5, 0.15, 8, 0.95).unwrap();
+    for w in r.points.windows(2) {
+        assert!(w[1].reflux > w[0].reflux);
+    }
+    for p in &r.points {
+        assert_eq!(p.x_distillate, 0.95);
+        close(
+            batch::step_down(&c, 0.95, p.reflux, 8).unwrap(),
+            p.x_still,
+            1e-7,
+        );
+    }
+    close(r.x_distillate, 0.95, 1e-9);
+    let end = r.last();
+    close(r.distillate * 0.95 + end.still * end.x_still, 50.0, 1e-9);
+    assert!(r.boiled > r.distillate * (1.0 + r.points[0].reflux));
+}
+
+#[test]
+fn a_distillate_out_of_reach_is_refused() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let e = batch::constant_composition(&c, 100.0, 0.5, 0.05, 3, 0.999).unwrap_err();
+    assert!(e.to_string().contains("even at total reflux"), "{e}");
+    assert!(batch::constant_composition(&c, 100.0, 0.5, 0.2, 5, 0.4).is_err());
+    assert!(batch::reflux_for(&c, 0.95, 0.4, 8).unwrap() > 0.0);
+}

@@ -181,3 +181,54 @@ fn finish(points: Vec<Point>, charge: f64, x0: f64, reflux: impl Fn(&Point) -> f
         boiled,
     })
 }
+
+/// The reflux at which `stages` stages make distillate `xd` from still fraction `xw`, or an
+/// error when even total reflux cannot.
+pub fn reflux_for(curve: &Curve, xd: f64, xw: f64, stages: usize) -> Result<f64> {
+    let reach = |ln_r: f64| {
+        step_down(curve, xd, ln_r.exp(), stages)
+            .map(|x| x - xw)
+            .unwrap_or(f64::NAN)
+    };
+    let hi = 1e5f64.ln();
+    if reach(hi) > 0.0 {
+        return Err(Error::spec(format!(
+            "{stages} stages cannot make {xd} from a still at {xw:.4} even at total reflux"
+        )));
+    }
+    Ok(brent("batch reflux", reach, 1e-4f64.ln(), hi, 1e-12)?.exp())
+}
+
+/// Batch rectification holding the distillate at `xd` by raising the reflux, until the still
+/// holds `x_end`.
+pub fn constant_composition(
+    curve: &Curve,
+    charge: f64,
+    x0: f64,
+    x_end: f64,
+    stages: usize,
+    xd: f64,
+) -> Result<Run> {
+    check(x0, x_end, charge)?;
+    if !(xd > x0 && xd < 1.0) {
+        return Err(Error::spec(
+            "the distillate must be richer than the charge and below 1",
+        ));
+    }
+    if stages == 0 {
+        return Err(Error::spec("a batch column needs at least the still"));
+    }
+    let mut points = Vec::with_capacity(POINTS);
+    for k in 0..POINTS {
+        let xw = x0 - (x0 - x_end) * k as f64 / (POINTS - 1) as f64;
+        let r = reflux_for(curve, xd, xw, stages)?;
+        // the light balance fixes the still: W (xd - xw) = W0 (xd - x0)
+        points.push(Point {
+            still: charge * (xd - x0) / (xd - xw),
+            x_still: xw,
+            x_distillate: xd,
+            reflux: r,
+        });
+    }
+    finish(points, charge, x0, |p| p.reflux)
+}
