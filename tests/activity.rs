@@ -184,3 +184,62 @@ fn methanol_water_has_no_azeotrope() {
         assert!(e.y[0] > x1, "{x1}");
     }
 }
+
+#[test]
+fn wilson_from_dilution_reproduces_its_targets() {
+    for (g1, g2) in [(1.68, 0.92), (0.8, 0.56), (0.3, 0.2), (0.0, 0.0)] {
+        let (l12, l21) = activity::wilson_from_dilution(g1, g2).unwrap();
+        close(1.0 - l12.ln() - l21, g1, 1e-10);
+        close(1.0 - l21.ln() - l12, g2, 1e-10);
+    }
+    let (a, b) = activity::wilson_from_dilution(0.0, 0.0).unwrap();
+    close(a, 1.0, 1e-12);
+    close(b, 1.0, 1e-12);
+}
+
+#[test]
+fn a_wilson_fit_keeps_the_ethanol_azeotrope() {
+    use stillwright::azeotrope;
+    let comps = comps(&["ethanol", "water", "benzene"]);
+    let Some(Activity::Wilson { a }) = activity::builtin_multicomponent(&comps) else {
+        panic!("expected a Wilson model");
+    };
+    let binary = Mixture::new(
+        comps[..2].to_vec(),
+        Activity::Wilson {
+            a: vec![vec![a[0][0], a[0][1]], vec![a[1][0], a[1][1]]],
+        },
+    )
+    .unwrap();
+    let z = azeotrope::find(&binary, 101.325).unwrap();
+    assert_eq!(z.len(), 1);
+    assert!((z[0].x - 0.9).abs() < 0.06, "{}", z[0].x);
+    // the infinite dilution coefficients match van Laar's at the reference temperature
+    let t = 0.5 * (comps[0].normal_boiling_point() + comps[1].normal_boiling_point());
+    let g = binary.gamma(&[0.0, 1.0], t);
+    close(g[0].ln(), 1.6798, 1e-6);
+}
+
+#[test]
+fn pairs_without_data_are_ideal_at_their_reference() {
+    let comps = comps(&["acetone", "methanol", "toluene"]);
+    let Some(m) = activity::builtin_multicomponent(&comps) else {
+        panic!("acetone and methanol are a known pair");
+    };
+    let t = 0.5 * (comps[0].normal_boiling_point() + comps[2].normal_boiling_point());
+    let g = m.gamma(&comps, &[0.5, 0.0, 0.5], t);
+    close(g[0], 1.0, 1e-9);
+    close(g[2], 1.0, 1e-9);
+    // a single component has no pair at all
+    assert!(activity::builtin_multicomponent(&comps[2..]).is_none());
+    let none = component::find_all(&["benzene", "toluene", "p-xylene"]).unwrap();
+    assert!(activity::builtin_multicomponent(&none).is_none());
+}
+
+#[test]
+fn a_ternary_of_known_pairs_takes_the_wilson_model() {
+    let m = Mixture::with_builtin(comps(&["acetone", "methanol", "water"]));
+    assert_eq!(m.activity.name(), "Wilson");
+    let e = m.bubble_t(&[0.3, 0.3, 0.4], 101.325).unwrap();
+    assert!(e.t > 330.0 && e.t < 345.0, "{}", e.t);
+}

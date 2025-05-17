@@ -57,11 +57,12 @@ impl Mixture {
         })
     }
 
-    /// A mixture using the built in model for a known binary pair, else an ideal one.
+    /// A mixture using the built in model: van Laar for a known binary pair, Wilson built from
+    /// the known pairs for more components, and an ideal liquid when no pair is known.
     pub fn with_builtin(components: Vec<Component>) -> Self {
         let model = match components.as_slice() {
             [a, b] => activity::builtin(&a.name, &b.name),
-            _ => None,
+            many => activity::builtin_multicomponent(many),
         };
         Mixture {
             components,

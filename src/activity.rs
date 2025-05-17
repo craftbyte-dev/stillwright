@@ -201,3 +201,65 @@ pub fn builtin(first: &str, second: &str) -> Option<Activity> {
 pub fn builtin_pairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     PAIRS.iter().map(|p| (p.0, p.1))
 }
+
+/// Wilson constants Lambda12 and Lambda21 that reproduce the infinite dilution activity
+/// coefficients ln g1 and ln g2 of a binary, from ln g1 = 1 - ln L12 - L21 and its mirror,
+/// solved by Newton's method in the logarithms. `None` when Wilson cannot reach them.
+pub fn wilson_from_dilution(ln_g1: f64, ln_g2: f64) -> Option<(f64, f64)> {
+    // unknowns u = ln L12, v = ln L21; the Jacobian is singular where L12 L21 = 1, so start
+    // from the small constants a strongly non ideal pair has rather than from one
+    let (mut u, mut v) = (-ln_g1, -ln_g2);
+    if (u + v).abs() < 1e-3 {
+        u -= 0.1;
+        v -= 0.1;
+    }
+    for _ in 0..100 {
+        let f1 = 1.0 - u - v.exp() - ln_g1;
+        let f2 = 1.0 - v - u.exp() - ln_g2;
+        if f1.abs() < 1e-13 && f2.abs() < 1e-13 {
+            return Some((u.exp(), v.exp()));
+        }
+        // Jacobian [[-1, -e^v], [-e^u, -1]]
+        let (a, b, c, d) = (-1.0, -v.exp(), -u.exp(), -1.0);
+        let det = a * d - b * c;
+        if det.abs() < 1e-14 {
+            return None;
+        }
+        let du = (-f1 * d + f2 * b) / det;
+        let dv = (-f2 * a + f1 * c) / det;
+        // damp long steps so the exponentials stay tame
+        let scale = (1.0f64).min(2.0 / du.abs().max(dv.abs()).max(1e-300));
+        u += du * scale;
+        v += dv * scale;
+        if !(u.is_finite() && v.is_finite()) {
+            return None;
+        }
+    }
+    None
+}
+
+/// A Wilson model for any number of components built from the built in binary pairs: each
+/// known pair's infinite dilution coefficients are matched at the mean of the two normal
+/// boiling points; pairs without data are set ideal at that temperature.
+pub fn builtin_multicomponent(comps: &[Component]) -> Option<Activity> {
+    let n = comps.len();
+    let mut a = vec![vec![0.0; n]; n];
+    let mut any = false;
+    for i in 0..n {
+        for j in i + 1..n {
+            let t_ref = 0.5 * (comps[i].normal_boiling_point() + comps[j].normal_boiling_point());
+            let (lij, lji) = match builtin(&comps[i].name, &comps[j].name) {
+                Some(Activity::VanLaar { a12, a21 }) => {
+                    any = true;
+                    wilson_from_dilution(a12, a21)?
+                }
+                _ => (1.0, 1.0),
+            };
+            // Lambda_ij = (V_j / V_i) exp(-a_ij / T), so a_ij = -T ln(Lambda_ij V_i / V_j)
+            let (vi, vj) = (volume(&comps[i]), volume(&comps[j]));
+            a[i][j] = -t_ref * (lij * vi / vj).ln();
+            a[j][i] = -t_ref * (lji * vj / vi).ln();
+        }
+    }
+    any.then_some(Activity::Wilson { a })
+}
