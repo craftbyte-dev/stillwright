@@ -280,3 +280,33 @@ pub fn profile(names: &[String], x: &[Vec<f64>], t_celsius: &[f64], title: &str)
     p.body.push(q);
     p.finish(title)
 }
+
+/// Screen position of a ternary composition: the first component at the bottom left, the
+/// second at the bottom right and the third at the top.
+fn ternary(x: &[f64]) -> (f64, f64) {
+    (x[1] + 0.5 * x[2], 0.866_025 * x[2])
+}
+
+/// A residue curve map on a triangle, with the nodes marked and the corners named.
+pub fn triangle(
+    names: &[String],
+    curves: &[Vec<Vec<f64>>],
+    nodes: &[Vec<f64>],
+    title: &str,
+) -> String {
+    let mut p = Plot::new(640.0, 600.0, (-0.08, 1.08), (-0.08, 0.95));
+    let corners = [(0.0, 0.0), (1.0, 0.0), (0.5, 0.866_025), (0.0, 0.0)];
+    p.line(&corners, INK, 1.5, false);
+    for (i, c) in curves.iter().enumerate() {
+        let pts: Vec<(f64, f64)> = c.iter().map(|x| ternary(x)).collect();
+        p.line(&pts, SERIES[i % 2], 1.0, false);
+    }
+    for n in nodes {
+        let (a, b) = ternary(n);
+        p.dot(a, b, RED);
+    }
+    p.label(-0.06, -0.05, &names[0], INK);
+    p.label(0.98, -0.05, &names[1], INK);
+    p.label(0.46, 0.89, &names[2], INK);
+    p.finish(title)
+}

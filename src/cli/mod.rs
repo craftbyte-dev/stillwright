@@ -17,6 +17,7 @@ use crate::flash;
 use crate::mccabe;
 use crate::packing;
 use crate::pressure;
+use crate::residue;
 use crate::rigorous;
 use crate::shortcut;
 use crate::spec;
@@ -210,6 +211,21 @@ enum Command {
     Rigorous(RigorousArgs),
     /// Batch distillation of a binary charge
     Batch(BatchArgs),
+    /// The residue curve map of a ternary: three component names or a column file
+    Residue {
+        /// Three components, or one TOML column description whose first three are used
+        #[arg(required = true, num_args = 1..=3)]
+        what: Vec<String>,
+        /// Pressure; the column file's if one is given
+        #[arg(long, short)]
+        pressure: Option<String>,
+        /// Seeds along each side of the triangle
+        #[arg(long, default_value_t = 6)]
+        seeds: usize,
+        /// Draw the map into this SVG file
+        #[arg(long)]
+        svg: Option<std::path::PathBuf>,
+    },
     /// Read a column description and summarise it
     Info {
         /// The column description, a TOML file
@@ -550,6 +566,12 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Shortcut(args) => shortcut_command(&args, out),
         Command::Rigorous(args) => rigorous_command(&args, out),
         Command::Batch(args) => batch_command(&args, out),
+        Command::Residue {
+            what,
+            pressure,
+            seeds,
+            svg: drawing,
+        } => residue_command(&what, pressure.as_deref(), seeds, drawing.as_deref(), out),
         Command::Design { file, steps } => {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
@@ -1516,6 +1538,76 @@ fn batch_command(args: &BatchArgs, out: &mut dyn Write) -> Result<u8> {
         run.boiled / boilup,
         tidy(boilup)
     );
+    write_out(out, &s)?;
+    Ok(0)
+}
+
+fn residue_command(
+    what: &[String],
+    pressure: Option<&str>,
+    seeds: usize,
+    drawing: Option<&std::path::Path>,
+    out: &mut dyn Write,
+) -> Result<u8> {
+    let (mix, p) = match what {
+        [file] if file.ends_with(".toml") => {
+            let col = spec::load(std::path::Path::new(file))?;
+            if col.mix.len() < 3 {
+                return Err(Error::spec("a residue curve map needs three components"));
+            }
+            let mix = col.mix.reordered(&[0, 1, 2]);
+            let p = match pressure {
+                Some(t) => units::pressure(t)?,
+                None => col.p,
+            };
+            (mix, p)
+        }
+        [a, b, c] => (
+            Mixture::with_builtin(component::find_all(&[a, b, c])?),
+            units::pressure(pressure.unwrap_or("1 atm"))?,
+        ),
+        _ => return Err(Error::spec("give three components or one column file")),
+    };
+    let curves = residue::map(&mix, p, seeds)?;
+    let (light, heavy) = residue::nodes(&curves);
+    let names: Vec<String> = mix.components.iter().map(|c| c.name.clone()).collect();
+    let describe = |x: &[f64]| -> String {
+        let parts: Vec<String> = x
+            .iter()
+            .zip(&names)
+            .filter(|(v, _)| **v > 1e-3)
+            .map(|(v, n)| format!("{n} {v:.3}"))
+            .collect();
+        parts.join(", ")
+    };
+    let mut s = format!(
+        "{} at {} kPa, {} liquid: {} curves\n",
+        names.join(", "),
+        tidy(p),
+        mix.activity.name(),
+        curves.len()
+    );
+    for (title, list) in [("lightest", &light), ("heaviest", &heavy)] {
+        for (n, count) in list {
+            s += &format!(
+                "{title} {:.2} C: {} ({} curves)\n",
+                n.t - units::ZERO_CELSIUS,
+                describe(&n.x),
+                count
+            );
+        }
+    }
+    if let Some(path) = drawing {
+        let paths: Vec<Vec<Vec<f64>>> = curves.iter().map(|c| c.points.clone()).collect();
+        let ends: Vec<Vec<f64>> = light
+            .iter()
+            .chain(&heavy)
+            .map(|(n, _)| n.x.clone())
+            .collect();
+        let title = format!("residue curves at {} kPa", tidy(p));
+        save(path, &svg::triangle(&names, &paths, &ends, &title))?;
+        s += &format!("map written to {}\n", path.display());
+    }
     write_out(out, &s)?;
     Ok(0)
 }

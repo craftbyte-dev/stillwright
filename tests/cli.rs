@@ -522,3 +522,30 @@ fn batch_runs_each_mode() {
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("h at 40 kmol/h"), "{text}");
 }
+
+#[test]
+fn residue_maps_three_components() {
+    let dir = std::env::temp_dir().join(format!("stillwright-res-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let svg = dir.join("map.svg");
+    let args = [
+        "residue",
+        "acetone",
+        "methanol",
+        "water",
+        "--seeds",
+        "4",
+        "--svg",
+        svg.to_str().unwrap(),
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("Wilson liquid"), "{text}");
+    assert!(text.contains("lightest 55."), "{text}");
+    assert!(std::fs::read_to_string(&svg).unwrap().contains("<polyline"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let (code, text) = run(&["residue", "examples/depentaniser.toml", "--seeds", "3"]);
+    assert_eq!(code, 0, "{text}");
+    let (code, _) = run(&["residue", "acetone", "water"]);
+    assert_eq!(code, 2);
+}
