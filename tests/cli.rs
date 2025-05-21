@@ -549,3 +549,15 @@ fn residue_maps_three_components() {
     let (code, _) = run(&["residue", "acetone", "water"]);
     assert_eq!(code, 2);
 }
+
+#[test]
+fn fit_reports_the_constants_and_the_azeotrope() {
+    let args = ["fit", "ethanol", "water", "examples/ethanol-water-1atm.csv"];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("van Laar from 15 points"), "{text}");
+    // the fitted van Laar puts it near 0.94, against 0.894 measured
+    assert!(text.contains("minimum boiling azeotrope at 0.9"), "{text}");
+    let (code, _) = run(&["fit", "ethanol", "water", "examples/none.csv"]);
+    assert_eq!(code, 2);
+}

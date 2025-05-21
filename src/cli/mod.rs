@@ -13,6 +13,7 @@ use crate::design;
 use crate::efficiency;
 use crate::energy;
 use crate::error::{Error, Result};
+use crate::fit;
 use crate::flash;
 use crate::mccabe;
 use crate::packing;
@@ -211,6 +212,19 @@ enum Command {
     Rigorous(RigorousArgs),
     /// Batch distillation of a binary charge
     Batch(BatchArgs),
+    /// Fit activity coefficient constants of a binary to measured data
+    Fit {
+        first: String,
+        second: String,
+        /// CSV with columns x, y and optionally t in C
+        data: std::path::PathBuf,
+        /// The model to fit
+        #[arg(long, value_enum, default_value_t = FitModel::VanLaar)]
+        model: FitModel,
+        /// Pressure of the measurements
+        #[arg(long, short, default_value = "1 atm")]
+        pressure: String,
+    },
     /// The residue curve map of a ternary: three component names or a column file
     Residue {
         /// Three components, or one TOML column description whose first three are used
@@ -258,6 +272,13 @@ struct RigorousArgs {
     /// Draw the profile into this SVG file
     #[arg(long)]
     svg: Option<std::path::PathBuf>,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum FitModel {
+    Margules,
+    VanLaar,
+    Wilson,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -566,6 +587,59 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Shortcut(args) => shortcut_command(&args, out),
         Command::Rigorous(args) => rigorous_command(&args, out),
         Command::Batch(args) => batch_command(&args, out),
+        Command::Fit {
+            first,
+            second,
+            data,
+            model,
+            pressure,
+        } => {
+            let comps = component::find_all(&[&first, &second])?;
+            let text = std::fs::read_to_string(&data).map_err(|e| Error::io(&data, e))?;
+            let points = fit::parse_csv(&text)?;
+            let p = units::pressure(&pressure)?;
+            let m = match model {
+                FitModel::Margules => fit::Model::Margules,
+                FitModel::VanLaar => fit::Model::VanLaar,
+                FitModel::Wilson => fit::Model::Wilson,
+            };
+            let f = fit::fit(&comps, &points, p, m)?;
+            let constants = match &f.activity {
+                crate::activity::Activity::Margules { a12, a21 }
+                | crate::activity::Activity::VanLaar { a12, a21 } => {
+                    format!("a12 = {a12:.4}, a21 = {a21:.4}")
+                }
+                crate::activity::Activity::Wilson { a } => {
+                    format!("a12 = {:.2} K, a21 = {:.2} K", a[0][1], a[1][0])
+                }
+                other => other.name().to_string(),
+            };
+            let mut s = format!(
+                "{} and {}: {} from {} points at {} kPa\n{}\n",
+                comps[0].name,
+                comps[1].name,
+                f.activity.name(),
+                points.len(),
+                tidy(p),
+                constants
+            );
+            s += &format!("vapour fraction off by {:.4} on average", f.rms_y);
+            if let Some(t) = f.rms_t {
+                s += &format!(", temperature by {t:.2} K");
+            }
+            s += "\n";
+            let mix = Mixture::new(comps, f.activity.clone())?;
+            for z in azeotrope::find(&mix, p)? {
+                s += &format!(
+                    "{} azeotrope at {:.4}, {:.2} C\n",
+                    z.kind.describe(),
+                    z.x,
+                    z.t - units::ZERO_CELSIUS
+                );
+            }
+            write_out(out, &s)?;
+            Ok(0)
+        }
         Command::Residue {
             what,
             pressure,

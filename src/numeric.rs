@@ -162,3 +162,79 @@ pub fn thomas(a: &[f64], b: &[f64], c: &[f64], d: &[f64]) -> Option<Vec<f64>> {
     }
     Some(x)
 }
+
+/// Minimise `f` from `start` by the Nelder Mead simplex method, with initial steps `step`
+/// along each axis. Stops when the simplex values agree within `tol` or after `limit`
+/// evaluations; returns the best point and its value.
+pub fn nelder_mead(
+    mut f: impl FnMut(&[f64]) -> f64,
+    start: &[f64],
+    step: f64,
+    tol: f64,
+    limit: usize,
+) -> (Vec<f64>, f64) {
+    let n = start.len();
+    let mut simplex: Vec<Vec<f64>> = vec![start.to_vec()];
+    for i in 0..n {
+        let mut p = start.to_vec();
+        p[i] += if p[i] == 0.0 {
+            step
+        } else {
+            step * p[i].abs().max(1.0)
+        };
+        simplex.push(p);
+    }
+    let mut values: Vec<f64> = simplex.iter().map(|p| f(p)).collect();
+    let mut evaluations = n + 1;
+    let point = |a: &[f64], b: &[f64], t: f64| -> Vec<f64> {
+        a.iter().zip(b).map(|(x, y)| x + t * (y - x)).collect()
+    };
+    while evaluations < limit {
+        let mut order: Vec<usize> = (0..=n).collect();
+        order.sort_by(|&a, &b| values[a].total_cmp(&values[b]));
+        simplex = order.iter().map(|&i| simplex[i].clone()).collect();
+        values = order.iter().map(|&i| values[i]).collect();
+        if (values[n] - values[0]).abs() <= tol * (values[0].abs() + tol) {
+            break;
+        }
+        let centroid: Vec<f64> = (0..n)
+            .map(|k| simplex[..n].iter().map(|p| p[k]).sum::<f64>() / n as f64)
+            .collect();
+        let reflected = point(&simplex[n], &centroid, 2.0);
+        let fr = f(&reflected);
+        evaluations += 1;
+        if fr < values[0] {
+            let expanded = point(&simplex[n], &centroid, 3.0);
+            let fe = f(&expanded);
+            evaluations += 1;
+            if fe < fr {
+                simplex[n] = expanded;
+                values[n] = fe;
+            } else {
+                simplex[n] = reflected;
+                values[n] = fr;
+            }
+        } else if fr < values[n - 1] {
+            simplex[n] = reflected;
+            values[n] = fr;
+        } else {
+            let contracted = point(&simplex[n], &centroid, 0.5);
+            let fc = f(&contracted);
+            evaluations += 1;
+            if fc < values[n] {
+                simplex[n] = contracted;
+                values[n] = fc;
+            } else {
+                for i in 1..=n {
+                    simplex[i] = point(&simplex[0], &simplex[i], 0.5);
+                    values[i] = f(&simplex[i]);
+                    evaluations += 1;
+                }
+            }
+        }
+    }
+    let best = (0..=n)
+        .min_by(|&a, &b| values[a].total_cmp(&values[b]))
+        .unwrap_or(0);
+    (simplex[best].clone(), values[best])
+}
