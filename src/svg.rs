@@ -310,3 +310,64 @@ pub fn triangle(
     p.label(0.46, 0.89, &names[2], INK);
     p.finish(title)
 }
+
+/// One point of a binary equilibrium curve: liquid and vapour fractions of the first
+/// component and the temperature in Celsius.
+pub type VlePoint = (f64, f64, f64);
+
+/// The T-x-y diagram of a binary: the bubble line against x and the dew line against y.
+pub fn txy(curve: &[VlePoint], light: &str, title: &str) -> String {
+    let lo = curve.iter().map(|c| c.2).fold(f64::INFINITY, f64::min);
+    let hi = curve.iter().map(|c| c.2).fold(f64::NEG_INFINITY, f64::max);
+    let pad = ((hi - lo) * 0.08).max(0.5);
+    let step = nice_step(hi - lo);
+    let mut p = Plot::new(640.0, 480.0, (0.0, 1.0), (lo - pad, hi + pad));
+    p.axes(
+        (0.1, step),
+        (&format!("fraction of {light}"), "temperature C"),
+    );
+    let bubble: Vec<(f64, f64)> = curve.iter().map(|c| (c.0, c.2)).collect();
+    let dew: Vec<(f64, f64)> = curve.iter().map(|c| (c.1, c.2)).collect();
+    p.line(&bubble, BLUE, 2.0, false);
+    p.line(&dew, RED, 2.0, false);
+    let mid = curve[curve.len() / 2];
+    p.label(mid.0 + 0.02, mid.2 - pad * 0.3, "bubble line", BLUE);
+    p.label(mid.1 + 0.02, mid.2 + pad * 0.5, "dew line", RED);
+    p.finish(title)
+}
+
+/// The x-y diagram of a binary with the diagonal, and measured points if there are any.
+pub fn xy(curve: &[VlePoint], measured: &[(f64, f64)], light: &str, title: &str) -> String {
+    let mut p = Plot::new(560.0, 560.0, (0.0, 1.0), (0.0, 1.0));
+    p.axes(
+        (0.1, 0.1),
+        (&format!("liquid fraction of {light}"), "vapour fraction"),
+    );
+    p.line(&[(0.0, 0.0), (1.0, 1.0)], GREY, 1.0, false);
+    let pts: Vec<(f64, f64)> = curve.iter().map(|c| (c.0, c.1)).collect();
+    p.line(&pts, BLUE, 2.0, false);
+    for &(x, y) in measured {
+        p.dot(x, y, RED);
+    }
+    p.finish(title)
+}
+
+/// A round grid step giving about five to ten lines over a span.
+pub fn nice_step(span: f64) -> f64 {
+    if !(span.is_finite() && span > 0.0) {
+        return 1.0;
+    }
+    let raw = span / 6.0;
+    let mag = 10f64.powf(raw.log10().floor());
+    let unit = raw / mag;
+    let nice = if unit < 1.5 {
+        1.0
+    } else if unit < 3.5 {
+        2.0
+    } else if unit < 7.5 {
+        5.0
+    } else {
+        10.0
+    };
+    nice * mag
+}

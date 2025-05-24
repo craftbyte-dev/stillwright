@@ -561,3 +561,43 @@ fn fit_reports_the_constants_and_the_azeotrope() {
     let (code, _) = run(&["fit", "ethanol", "water", "examples/none.csv"]);
     assert_eq!(code, 2);
 }
+
+#[test]
+fn vle_and_fit_draw_their_diagrams() {
+    let dir = std::env::temp_dir().join(format!("stillwright-vle-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = dir.join("txy.svg");
+    let b = dir.join("xy.svg");
+    let c = dir.join("fit.svg");
+    let (code, _) = run(&["vle", "benzene", "toluene", "--svg", a.to_str().unwrap()]);
+    assert_eq!(code, 0);
+    assert!(std::fs::read_to_string(&a).unwrap().contains("dew line"));
+    let (code, _) = run(&[
+        "vle",
+        "benzene",
+        "toluene",
+        "--svg",
+        b.to_str().unwrap(),
+        "--xy",
+    ]);
+    assert_eq!(code, 0);
+    assert!(!std::fs::read_to_string(&b).unwrap().contains("dew line"));
+    let args = [
+        "fit",
+        "ethanol",
+        "water",
+        "examples/ethanol-water-1atm.csv",
+        "--svg",
+        c.to_str().unwrap(),
+    ];
+    let (code, _) = run(&args);
+    assert_eq!(code, 0);
+    assert_eq!(
+        std::fs::read_to_string(&c)
+            .unwrap()
+            .matches("<circle")
+            .count(),
+        15
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

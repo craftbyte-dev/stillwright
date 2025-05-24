@@ -74,6 +74,12 @@ enum Command {
         /// Use Raoult's law even for a pair with a built in model
         #[arg(long)]
         ideal: bool,
+        /// Draw the diagram into this SVG file
+        #[arg(long)]
+        svg: Option<std::path::PathBuf>,
+        /// Draw the x-y diagram rather than T-x-y
+        #[arg(long, requires = "svg")]
+        xy: bool,
     },
     /// Azeotropes of a binary, at one or more pressures
     Azeotrope {
@@ -224,6 +230,9 @@ enum Command {
         /// Pressure of the measurements
         #[arg(long, short, default_value = "1 atm")]
         pressure: String,
+        /// Draw the fitted x-y curve over the data into this SVG file
+        #[arg(long)]
+        svg: Option<std::path::PathBuf>,
     },
     /// The residue curve map of a ternary: three component names or a column file
     Residue {
@@ -456,6 +465,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             pressure,
             points,
             ideal,
+            svg: drawing,
+            xy,
         } => {
             let mix = mixture(component::find_all(&[&light, &heavy])?, ideal);
             let p = units::pressure(&pressure)?;
@@ -470,7 +481,23 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                 "T C",
                 "alpha"
             );
-            for e in mix.txy(p, points)? {
+            let curve = mix.txy(p, points)?;
+            if let Some(path) = &drawing {
+                let pts = vle_points(&mix.txy(p, 51)?);
+                let title = format!(
+                    "{} and {} at {} kPa",
+                    mix.components[0].name,
+                    mix.components[1].name,
+                    tidy(p)
+                );
+                let text = if xy {
+                    svg::xy(&pts, &[], &mix.components[0].name, &title)
+                } else {
+                    svg::txy(&pts, &mix.components[0].name, &title)
+                };
+                save(path, &text)?;
+            }
+            for e in curve {
                 s += &format!(
                     "{:>8.4} {:>8.4} {:>9.2} {:>8.3}\n",
                     e.x[0],
@@ -593,6 +620,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             data,
             model,
             pressure,
+            svg: drawing,
         } => {
             let comps = component::find_all(&[&first, &second])?;
             let text = std::fs::read_to_string(&data).map_err(|e| Error::io(&data, e))?;
@@ -629,6 +657,15 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             }
             s += "\n";
             let mix = Mixture::new(comps, f.activity.clone())?;
+            if let Some(path) = &drawing {
+                let pts = vle_points(&mix.txy(p, 51)?);
+                let measured: Vec<(f64, f64)> = points.iter().map(|d| (d.x, d.y)).collect();
+                let title = format!("{} fitted to {} points", f.activity.name(), points.len());
+                save(
+                    path,
+                    &svg::xy(&pts, &measured, &mix.components[0].name, &title),
+                )?;
+            }
             for z in azeotrope::find(&mix, p)? {
                 s += &format!(
                     "{} azeotrope at {:.4}, {:.2} C\n",
@@ -1684,4 +1721,11 @@ fn residue_command(
     }
     write_out(out, &s)?;
     Ok(0)
+}
+
+fn vle_points(curve: &[crate::vle::Equilibrium]) -> Vec<svg::VlePoint> {
+    curve
+        .iter()
+        .map(|e| (e.x[0], e.y[0], e.t - units::ZERO_CELSIUS))
+        .collect()
 }

@@ -114,3 +114,23 @@ fn the_profile_draws_one_line_per_component_and_the_temperature() {
     let flat = svg::profile(&names, &x, &[80.0; 4], "flat");
     assert!(flat.contains(" C</text>"));
 }
+
+#[test]
+fn nice_steps_are_round() {
+    assert_eq!(svg::nice_step(30.0), 5.0);
+    assert_eq!(svg::nice_step(12.0), 2.0);
+    assert_eq!(svg::nice_step(0.6), 0.1);
+    assert_eq!(svg::nice_step(0.0), 1.0);
+    assert_eq!(svg::nice_step(f64::NAN), 1.0);
+}
+
+#[test]
+fn the_vle_diagrams_draw_their_lines() {
+    let curve = vec![(0.0, 0.0, 110.0), (0.5, 0.71, 92.0), (1.0, 1.0, 80.0)];
+    let t = svg::txy(&curve, "benzene", "benzene and toluene");
+    assert_eq!(t.matches("<polyline").count(), 2);
+    assert!(t.contains("bubble line") && t.contains("dew line"));
+    let x = svg::xy(&curve, &[(0.4, 0.6), (0.6, 0.8)], "benzene", "fit");
+    assert_eq!(x.matches("<polyline").count(), 2);
+    assert_eq!(x.matches("<circle").count(), 2);
+}
