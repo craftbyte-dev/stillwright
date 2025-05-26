@@ -601,3 +601,21 @@ fn vle_and_fit_draw_their_diagrams() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn check_exits_three_on_a_warning() {
+    let (code, text) = run(&["check", "examples/benzene-toluene.toml"]);
+    assert!(code == 0 || code == 3, "{text}");
+    assert!(text.starts_with("Benzene toluene splitter: "), "{text}");
+    let dir = std::env::temp_dir().join(format!("stillwright-check-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cold.toml");
+    let text = std::fs::read_to_string("examples/benzene-toluene.toml")
+        .unwrap()
+        .replace("pressure = \"1.2 bar\"", "pressure = \"15 kPa\"");
+    std::fs::write(&path, text).unwrap();
+    let (code, out) = run(&["check", path.to_str().unwrap()]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("warning: the overhead condenses"), "{out}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

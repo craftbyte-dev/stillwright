@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 
 use crate::azeotrope;
 use crate::batch;
+use crate::check;
 use crate::component::{self, Component};
 use crate::design;
 use crate::efficiency;
@@ -248,6 +249,11 @@ enum Command {
         /// Draw the map into this SVG file
         #[arg(long)]
         svg: Option<std::path::PathBuf>,
+    },
+    /// Review a column description and its design for things worth a second look
+    Check {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
     },
     /// Read a column description and summarise it
     Info {
@@ -890,6 +896,28 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             packing: name,
             flood,
         } => packing_command(&file, &name, flood, out),
+        Command::Check { file } => {
+            let col = spec::load(&file)?;
+            let findings = check::check(&col)?;
+            let mut s = format!("{}: ", col.name);
+            if findings.is_empty() {
+                s += "nothing to look at\n";
+            } else {
+                s += &format!("{}\n", plural(findings.len(), "finding"));
+            }
+            for f in &findings {
+                let tag = match f.severity {
+                    check::Severity::Warning => "warning",
+                    check::Severity::Note => "note",
+                };
+                s += &format!("{tag}: {}\n", f.message);
+            }
+            write_out(out, &s)?;
+            let warned = findings
+                .iter()
+                .any(|f| f.severity == check::Severity::Warning);
+            Ok(if warned { 3 } else { 0 })
+        }
         Command::Info { file } => {
             let col = spec::load(&file)?;
             write_out(out, &info(&col)?)?;
