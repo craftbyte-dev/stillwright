@@ -19,6 +19,7 @@ use crate::flash;
 use crate::mccabe;
 use crate::packing;
 use crate::pressure;
+use crate::report;
 use crate::residue;
 use crate::rigorous;
 use crate::shortcut;
@@ -249,6 +250,14 @@ enum Command {
         /// Draw the map into this SVG file
         #[arg(long)]
         svg: Option<std::path::PathBuf>,
+    },
+    /// Write a Markdown design report for a column description
+    Report {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Write the report here instead of printing it
+        #[arg(long, short)]
+        output: Option<std::path::PathBuf>,
     },
     /// Review a column description and its design for things worth a second look
     Check {
@@ -896,6 +905,18 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             packing: name,
             flood,
         } => packing_command(&file, &name, flood, out),
+        Command::Report { file, output } => {
+            let col = spec::load(&file)?;
+            let text = report::markdown(&col)?;
+            match output {
+                Some(path) => {
+                    save(&path, &text)?;
+                    write_out(out, &format!("report written to {}\n", path.display()))?;
+                }
+                None => write_out(out, &text)?,
+            }
+            Ok(0)
+        }
         Command::Check { file } => {
             let col = spec::load(&file)?;
             let findings = check::check(&col)?;

@@ -619,3 +619,25 @@ fn check_exits_three_on_a_warning() {
     assert!(out.contains("warning: the overhead condenses"), "{out}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn report_prints_or_writes_markdown() {
+    let (code, text) = run(&["report", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with("# Benzene toluene splitter\n"), "{text}");
+    let dir = std::env::temp_dir().join(format!("stillwright-report-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("bt.md");
+    let (code, text) = run(&[
+        "report",
+        "examples/benzene-toluene.toml",
+        "-o",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with("report written to"));
+    assert!(std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("## Energy"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

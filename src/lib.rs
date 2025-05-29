@@ -20,6 +20,7 @@ pub mod numeric;
 pub mod packing;
 pub mod pressure;
 pub mod props;
+pub mod report;
 pub mod residue;
 pub mod rigorous;
 pub mod shortcut;
