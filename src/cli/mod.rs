@@ -291,8 +291,11 @@ struct RigorousArgs {
     #[arg(long, default_value = "0.7 kPa")]
     stage_drop: String,
     /// Keep the molar flows constant instead of balancing energy on every stage
-    #[arg(long)]
+    #[arg(long, conflicts_with = "meet")]
     constant_overflow: bool,
+    /// Adjust the reflux and distillate until both key recoveries are met
+    #[arg(long)]
+    meet: bool,
     /// Draw the profile into this SVG file
     #[arg(long)]
     svg: Option<std::path::PathBuf>,
@@ -1547,10 +1550,20 @@ fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Result<u8> {
         p_top: col.p,
         p_drop: units::pressure_difference(&args.stage_drop)?,
     };
-    let p = if args.constant_overflow {
-        rigorous::simulate(&col.mix, &setup)?
+    let targets = rigorous::Targets {
+        light: col.keys.light,
+        heavy: col.keys.heavy,
+        light_recovery: col.keys.light_recovery,
+        heavy_recovery: col.keys.heavy_recovery,
+    };
+    let (setup, p) = if args.meet {
+        rigorous::meet(&col.mix, &setup, &targets)?
+    } else if args.constant_overflow {
+        let p = rigorous::simulate(&col.mix, &setup)?;
+        (setup, p)
     } else {
-        rigorous::simulate_energy(&col.mix, &setup)?
+        let p = rigorous::simulate_energy(&col.mix, &setup)?;
+        (setup, p)
     };
     let (lk, hk) = (col.keys.light, col.keys.heavy);
     let names: Vec<String> = col.mix.components.iter().map(|c| c.name.clone()).collect();

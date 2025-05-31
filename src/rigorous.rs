@@ -295,3 +295,92 @@ pub(crate) fn solve(
         iterations: LIMIT,
     })
 }
+
+/// Key recovery targets for `meet`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Targets {
+    pub light: usize,
+    pub heavy: usize,
+    pub light_recovery: f64,
+    pub heavy_recovery: f64,
+}
+
+/// The light key recovered in the distillate and the heavy key in the bottoms.
+pub fn recoveries(p: &Profile, s: &Setup, t: &Targets) -> (f64, f64) {
+    let fed = |i: usize| s.feed * s.z[i] / s.z.iter().sum::<f64>();
+    (p.d[t.light] / fed(t.light), p.b[t.heavy] / fed(t.heavy))
+}
+
+/// Find the reflux ratio and distillate flow that make a column of fixed stages meet both key
+/// recoveries, by Newton's method on the two misses with a numerical Jacobian, the steps cut
+/// back when they would leave the feasible range. Works on the energy balanced simulation.
+pub fn meet(mix: &Mixture, start: &Setup, t: &Targets) -> Result<(Setup, Profile)> {
+    let run = |r: f64, d: f64| -> Result<(Profile, (f64, f64))> {
+        let s = Setup {
+            reflux: r,
+            distillate: d,
+            ..start.clone()
+        };
+        let p = simulate_energy(mix, &s)?;
+        let (a, b) = recoveries(&p, &s, t);
+        Ok((p, (a - t.light_recovery, b - t.heavy_recovery)))
+    };
+    let (mut r, mut d) = (start.reflux, start.distillate);
+    let (mut profile, mut miss) = run(r, d)?;
+    for _ in 0..40 {
+        if miss.0.abs() < 1e-5 && miss.1.abs() < 1e-5 {
+            let s = Setup {
+                reflux: r,
+                distillate: d,
+                ..start.clone()
+            };
+            return Ok((s, profile));
+        }
+        let hr = 1e-4 * r;
+        let hd = 1e-5 * start.feed;
+        let (_, mr) = run(r + hr, d)?;
+        let (_, md) = run(r, d + hd)?;
+        let j = [
+            [(mr.0 - miss.0) / hr, (md.0 - miss.0) / hd],
+            [(mr.1 - miss.1) / hr, (md.1 - miss.1) / hd],
+        ];
+        let det = j[0][0] * j[1][1] - j[0][1] * j[1][0];
+        if det.abs() < 1e-14 {
+            break;
+        }
+        let dr = -(miss.0 * j[1][1] - miss.1 * j[0][1]) / det;
+        let dd = -(miss.1 * j[0][0] - miss.0 * j[1][0]) / det;
+        // keep the reflux within a factor of two a step and the distillate inside the feed
+        let mut k = 1.0f64;
+        while r + k * dr <= 0.5 * r
+            || r + k * dr > 2.0 * r
+            || d + k * dd <= 0.0
+            || d + k * dd >= start.feed
+        {
+            k *= 0.5;
+            if k < 1e-4 {
+                break;
+            }
+        }
+        let next = run(r + k * dr, d + k * dd);
+        match next {
+            Ok((p, m)) => {
+                r += k * dr;
+                d += k * dd;
+                profile = p;
+                miss = m;
+            }
+            Err(_) => {
+                // a step into a starved column: go half way and try again
+                r += 0.5 * k * dr.max(0.0);
+                let (p, m) = run(r, d)?;
+                profile = p;
+                miss = m;
+            }
+        }
+    }
+    Err(Error::spec(format!(
+        "no reflux and distillate meet both recoveries with {} stages: add stages or relax them",
+        start.stages
+    )))
+}

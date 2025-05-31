@@ -641,3 +641,18 @@ fn report_prints_or_writes_markdown() {
         .contains("## Energy"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn rigorous_can_meet_the_recoveries() {
+    let args = ["rigorous", "examples/benzene-toluene.toml", "--meet"];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("to the distillate 99.00% (asked 99%)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("to the bottoms 98.50% (asked 98.5%)"),
+        "{text}"
+    );
+}

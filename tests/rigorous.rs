@@ -238,3 +238,60 @@ fn a_subcooled_feed_raises_the_reboiler_duty() {
     let cold = rigorous::simulate_energy(&m, &Setup { q: 1.15, ..setup() }).unwrap();
     assert!(cold.reboiler > warm.reboiler);
 }
+
+#[test]
+fn meeting_the_recoveries_moves_the_reflux_and_distillate() {
+    use stillwright::rigorous::Targets;
+    let m = bt();
+    let t = Targets {
+        light: 0,
+        heavy: 1,
+        light_recovery: 0.97,
+        heavy_recovery: 0.96,
+    };
+    let (s, p) = rigorous::meet(&m, &setup(), &t).unwrap();
+    let (a, b) = rigorous::recoveries(&p, &s, &t);
+    close(a, 0.97, 1e-4);
+    close(b, 0.96, 1e-4);
+    // benzene's recovery and toluene's together fix the distillate by balance
+    close(s.distillate, 0.97 * 50.0 + 0.04 * 50.0, 1e-3);
+    assert!(s.reflux > 0.5 && s.reflux < 5.0, "{}", s.reflux);
+}
+
+#[test]
+fn tighter_recoveries_need_more_reflux() {
+    use stillwright::rigorous::Targets;
+    let m = bt();
+    let loose = Targets {
+        light: 0,
+        heavy: 1,
+        light_recovery: 0.95,
+        heavy_recovery: 0.95,
+    };
+    let tight = Targets {
+        light_recovery: 0.985,
+        heavy_recovery: 0.985,
+        ..loose
+    };
+    let (a, _) = rigorous::meet(&m, &setup(), &loose).unwrap();
+    let (b, _) = rigorous::meet(&m, &setup(), &tight).unwrap();
+    assert!(b.reflux > a.reflux, "{} {}", a.reflux, b.reflux);
+}
+
+#[test]
+fn recoveries_beyond_the_stages_are_refused() {
+    use stillwright::rigorous::Targets;
+    let m = bt();
+    let t = Targets {
+        light: 0,
+        heavy: 1,
+        light_recovery: 0.99999,
+        heavy_recovery: 0.99999,
+    };
+    let short = Setup {
+        stages: 6,
+        feed_stage: 3,
+        ..setup()
+    };
+    assert!(rigorous::meet(&m, &short, &t).is_err());
+}
