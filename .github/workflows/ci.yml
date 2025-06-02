@@ -1,0 +1,125 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  RUST_BACKTRACE: 1
+
+jobs:
+  lint:
+    name: rustfmt and clippy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.84.1
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - name: unit tests belong in tests/
+        run: |
+          if grep -rn '#\[cfg(test)\]' src; then exit 1; fi
+
+  test:
+    name: tests on ${{ matrix.os }} rust ${{ matrix.rust }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-latest]
+        rust: [1.84.1]
+        include:
+          - os: ubuntu-24.04
+            rust: 1.85.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+      - run: cargo build --locked --all-targets
+      - run: cargo test --locked --no-fail-fast
+
+  coverage:
+    name: coverage
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.84.1
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - run: cargo llvm-cov --locked --summary-only --fail-under-lines 90
+
+  examples:
+    name: the examples through the command line
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.84.1
+      - run: cargo build --locked --release
+      - name: every column file, every command it is written for
+        # 0 is an answer and 3 an answer with something to look at; anything else fails
+        run: |
+          sw=./target/release/stillwright
+          expect() {
+            want=$1; shift
+            set +e; "$@" > /dev/null; got=$?; set -e
+            if [ "$got" -ne "$want" ]; then echo "exit $got from $*, wanted $want"; exit 1; fi
+          }
+          mkdir -p drawings
+          expect 0 $sw info examples/benzene-toluene.toml
+          expect 0 $sw design examples/depentaniser.toml
+          expect 0 $sw design examples/benzene-toluene.toml --steps
+          expect 0 $sw trays examples/benzene-toluene.toml
+          expect 3 $sw trays examples/depentaniser.toml
+          expect 0 $sw packing examples/depentaniser.toml --packing "250 45"
+          expect 0 $sw check examples/benzene-toluene.toml
+          expect 0 $sw pressure examples/depentaniser.toml
+          expect 0 $sw utilities examples/depentaniser.toml
+          expect 3 $sw rigorous examples/depentaniser.toml
+          expect 0 $sw rigorous examples/benzene-toluene.toml --meet --svg drawings/benzene-profile.svg
+          expect 0 $sw residue examples/acetone-recovery.toml --svg drawings/acetone-map.svg
+          expect 0 $sw fit ethanol water examples/ethanol-water-1atm.csv --svg drawings/ethanol-fit.svg
+          for f in examples/*.toml; do
+            name=$(basename "$f" .toml)
+            $sw report "$f" --output "drawings/$name.md"
+          done
+      - name: the calculators
+        run: |
+          sw=./target/release/stillwright
+          $sw convert "100 C" F
+          $sw components
+          $sw components ipa
+          $sw bubble benzene=0.4 toluene=0.6 --pressure "1 atm"
+          $sw dew benzene=0.4 toluene=0.6 --temperature "100 C"
+          $sw vle ethanol water --svg drawings/ethanol-water.svg
+          $sw azeotrope ethanol water --pressure "50 kPa,1 atm,5 bar"
+          $sw flash pentane=0.3 hexane=0.4 heptane=0.3 --temperature "72 C"
+          $sw feed benzene=0.4 toluene=0.6 --temperature "60 C"
+          $sw mccabe benzene toluene --zf 0.5 --xd 0.95 --xb 0.05 --svg drawings/mccabe.svg
+          $sw shortcut pentane=20 hexane=30 heptane=30 octane=20 --light hexane --heavy heptane
+          $sw batch benzene toluene --x0 0.5 --until 0.15 --mode composition --stages 8 --xd 0.95
+          $sw packing examples/benzene-toluene.toml --packing list
+      - uses: actions/upload-artifact@v4
+        with:
+          name: drawings
+          path: drawings/

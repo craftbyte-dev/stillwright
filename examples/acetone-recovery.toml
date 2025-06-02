@@ -1,0 +1,15 @@
+name = "Acetone recovery from a methanol and water wash"
+pressure = "1.1 bar"
+
+[feed]
+flow = "180 kmol/h"
+components = ["acetone", "methanol", "water"]
+fractions = [0.25, 0.15, 0.60]
+temperature = "50 C"
+
+[column]
+light_key = "acetone"
+heavy_key = "methanol"
+light_recovery = 0.95
+heavy_recovery = 0.6
+reflux = "1.4x"
