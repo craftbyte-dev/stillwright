@@ -10,6 +10,7 @@ use crate::azeotrope;
 use crate::batch;
 use crate::check;
 use crate::component::{self, Component};
+use crate::cost;
 use crate::design;
 use crate::efficiency;
 use crate::energy;
@@ -250,6 +251,20 @@ enum Command {
         /// Draw the map into this SVG file
         #[arg(long)]
         svg: Option<std::path::PathBuf>,
+    },
+    /// What the column costs to build and to run
+    Cost {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Installed price of a kilogram of fabricated vessel
+        #[arg(long, default_value_t = 12.0)]
+        vessel_price: f64,
+        /// Fraction of the capital charged each year
+        #[arg(long, default_value_t = 0.2)]
+        capital_charge: f64,
+        /// Price of a tonne of steam
+        #[arg(long, default_value_t = 25.0)]
+        steam_price: f64,
     },
     /// Write a Markdown design report for a column description
     Report {
@@ -908,6 +923,49 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             packing: name,
             flood,
         } => packing_command(&file, &name, flood, out),
+        Command::Cost {
+            file,
+            vessel_price,
+            capital_charge,
+            steam_price,
+        } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            let mut rates = cost::Rates {
+                vessel: vessel_price,
+                capital_charge,
+                ..cost::Rates::default()
+            };
+            rates.prices.steam = steam_price;
+            let k = cost::cost(&col, &d, &rates)?;
+            let mut s = format!(
+                "{}: {} m across, {:.1} m tall, {} trays\n",
+                col.name,
+                tidy(k.diameter),
+                k.height,
+                k.trays
+            );
+            s += &format!(
+                "shell {:.0} mm thick at a design pressure of {:.0} kPa gauge, {:.1} t\n",
+                k.vessel.thickness * 1000.0,
+                k.vessel.design_pressure,
+                k.vessel.mass / 1000.0
+            );
+            s += &format!(
+                "condenser {:.0} m2, reboiler {:.0} m2\n",
+                k.condenser_area, k.reboiler_area
+            );
+            s += &format!(
+                "capital {:.0}: shell {:.0}, trays {:.0}, exchangers {:.0}\n",
+                k.capital, k.shell_cost, k.tray_cost, k.exchanger_cost
+            );
+            s += &format!(
+                "each year: capital {:.0}, utilities {:.0}, together {:.0}\n",
+                k.capital_per_year, k.energy_per_year, k.total_per_year
+            );
+            write_out(out, &s)?;
+            Ok(0)
+        }
         Command::Report { file, output } => {
             let col = spec::load(&file)?;
             let text = report::markdown(&col)?;

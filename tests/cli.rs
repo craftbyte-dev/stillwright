@@ -656,3 +656,11 @@ fn rigorous_can_meet_the_recoveries() {
         "{text}"
     );
 }
+
+#[test]
+fn cost_prints_the_capital_and_the_yearly_cost() {
+    let (code, text) = run(&["cost", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("shell 8 mm thick"), "{text}");
+    assert!(text.contains("each year: capital"), "{text}");
+}

@@ -9,6 +9,7 @@ pub mod batch;
 pub mod check;
 pub mod cli;
 pub mod component;
+pub mod cost;
 pub mod design;
 pub mod efficiency;
 pub mod energy;
