@@ -266,6 +266,26 @@ enum Command {
         #[arg(long, default_value_t = 25.0)]
         steam_price: f64,
     },
+    /// Find the reflux that costs least per year, capital and utilities together
+    Optimise {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Smallest multiple of the minimum reflux to try
+        #[arg(long, default_value_t = 1.05)]
+        from: f64,
+        /// Largest multiple of the minimum reflux to try
+        #[arg(long, default_value_t = 2.0)]
+        to: f64,
+        /// How many refluxes to try
+        #[arg(long, default_value_t = 12)]
+        steps: usize,
+        /// Fraction of the capital charged each year
+        #[arg(long, default_value_t = 0.2)]
+        capital_charge: f64,
+        /// Price of a tonne of steam
+        #[arg(long, default_value_t = 25.0)]
+        steam_price: f64,
+    },
     /// Write a Markdown design report for a column description
     Report {
         /// The column description, a TOML file
@@ -962,6 +982,45 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             s += &format!(
                 "each year: capital {:.0}, utilities {:.0}, together {:.0}\n",
                 k.capital_per_year, k.energy_per_year, k.total_per_year
+            );
+            write_out(out, &s)?;
+            Ok(0)
+        }
+        Command::Optimise {
+            file,
+            from,
+            to,
+            steps,
+            capital_charge,
+            steam_price,
+        } => {
+            let col = spec::load(&file)?;
+            let mut rates = cost::Rates {
+                capital_charge,
+                ..cost::Rates::default()
+            };
+            rates.prices.steam = steam_price;
+            let o = cost::optimise(&col, &rates, from, to, steps)?;
+            let mut s = format!(
+                "{}: yearly cost against reflux\n{:>7} {:>7} {:>6} {:>9} {:>10} {:>11} {:>11}\n",
+                col.name, "R/Rmin", "R", "trays", "height m", "capital", "utilities", "per year"
+            );
+            for (i, t) in o.trials.iter().enumerate() {
+                s += &format!(
+                    "{:>7.3} {:>7.3} {:>6} {:>9.1} {:>10.0} {:>11.0} {:>11.0}{}\n",
+                    t.times_minimum,
+                    t.reflux,
+                    t.costing.trays,
+                    t.costing.height,
+                    t.costing.capital,
+                    t.costing.energy_per_year,
+                    t.costing.total_per_year,
+                    if i == o.best { "  least" } else { "" }
+                );
+            }
+            s += &format!(
+                "the cheapest reflux is about {:.2} times the minimum\n",
+                o.refined
             );
             write_out(out, &s)?;
             Ok(0)

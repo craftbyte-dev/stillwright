@@ -179,3 +179,81 @@ pub fn cost(col: &Column, d: &Summary, rates: &Rates) -> Result<Costing> {
         total_per_year: capital_per_year + u.cost,
     })
 }
+
+/// One reflux in an optimisation sweep.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Trial {
+    /// Reflux as a multiple of the minimum, and the ratio itself.
+    pub times_minimum: f64,
+    pub reflux: f64,
+    pub costing: Costing,
+}
+
+/// The sweep and the multiple of the minimum reflux that costs least per year.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Optimum {
+    pub trials: Vec<Trial>,
+    /// Index of the cheapest trial.
+    pub best: usize,
+    /// The cheapest multiple, refined by a parabola through the cheapest trial and its
+    /// neighbours.
+    pub refined: f64,
+}
+
+/// Cost the column at `steps` multiples of the minimum reflux from `from` to `to`.
+pub fn optimise(col: &Column, rates: &Rates, from: f64, to: f64, steps: usize) -> Result<Optimum> {
+    if !(from > 1.0 && to > from) || steps < 3 {
+        return Err(Error::spec(
+            "sweep the reflux from above the minimum to a larger multiple in three steps or more",
+        ));
+    }
+    let mut trials = Vec::with_capacity(steps);
+    for i in 0..steps {
+        let k = from + (to - from) * i as f64 / (steps - 1) as f64;
+        let c = Column {
+            reflux: crate::spec::Reflux::TimesMinimum(k),
+            ..col.clone()
+        };
+        let d = crate::design::run(&c)?;
+        trials.push(Trial {
+            times_minimum: k,
+            reflux: d.reflux,
+            costing: cost(&c, &d, rates)?,
+        });
+    }
+    let best = (0..trials.len())
+        .min_by(|&a, &b| {
+            trials[a]
+                .costing
+                .total_per_year
+                .total_cmp(&trials[b].costing.total_per_year)
+        })
+        .unwrap_or(0);
+    let refined = if best == 0 || best + 1 == trials.len() {
+        trials[best].times_minimum
+    } else {
+        let (x0, x1, x2) = (
+            trials[best - 1].times_minimum,
+            trials[best].times_minimum,
+            trials[best + 1].times_minimum,
+        );
+        let (y0, y1, y2) = (
+            trials[best - 1].costing.total_per_year,
+            trials[best].costing.total_per_year,
+            trials[best + 1].costing.total_per_year,
+        );
+        let den = (x0 - x1) * (x0 - x2) * (x1 - x2);
+        let a = (x2 * (y1 - y0) + x1 * (y0 - y2) + x0 * (y2 - y1)) / den;
+        let b = (x2 * x2 * (y0 - y1) + x1 * x1 * (y2 - y0) + x0 * x0 * (y1 - y2)) / den;
+        if a > 0.0 {
+            (-b / (2.0 * a)).clamp(x0, x2)
+        } else {
+            x1
+        }
+    };
+    Ok(Optimum {
+        trials,
+        best,
+        refined,
+    })
+}

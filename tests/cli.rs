@@ -664,3 +664,19 @@ fn cost_prints_the_capital_and_the_yearly_cost() {
     assert!(text.contains("shell 8 mm thick"), "{text}");
     assert!(text.contains("each year: capital"), "{text}");
 }
+
+#[test]
+fn optimise_marks_the_cheapest_reflux() {
+    let args = [
+        "optimise",
+        "examples/benzene-toluene.toml",
+        "--steps",
+        "4",
+        "--capital-charge",
+        "0.6",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(text.matches("  least").count(), 1, "{text}");
+    assert!(text.contains("the cheapest reflux is about"), "{text}");
+}

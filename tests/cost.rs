@@ -83,3 +83,39 @@ fn dearer_steel_raises_only_the_shell() {
     close(b.shell_cost, 2.0 * a.shell_cost, 1e-9);
     close(b.tray_cost, a.tray_cost, 1e-12);
 }
+
+#[test]
+fn the_sweep_finds_a_least_cost_reflux_between_its_ends() {
+    let col = spec::load(std::path::Path::new("examples/benzene-toluene.toml")).unwrap();
+    // with dear capital the optimum sits clear of the minimum reflux
+    let r = Rates {
+        capital_charge: 1.0,
+        vessel: 60.0,
+        tray: 8000.0,
+        ..Rates::default()
+    };
+    let o = cost::optimise(&col, &r, 1.02, 1.6, 12).unwrap();
+    assert_eq!(o.trials.len(), 12);
+    assert!(o.best > 0 && o.best < 11, "{}", o.best);
+    assert!(o.refined > 1.02 && o.refined < 1.6);
+    let least = o.trials[o.best].costing.total_per_year;
+    assert!(o.trials.iter().all(|t| t.costing.total_per_year >= least));
+    // trays fall and utilities rise along the sweep
+    assert!(o.trials[0].costing.trays > o.trials[11].costing.trays);
+    assert!(o.trials[0].costing.energy_per_year < o.trials[11].costing.energy_per_year);
+}
+
+#[test]
+fn cheap_capital_pushes_the_optimum_toward_the_minimum() {
+    let col = spec::load(std::path::Path::new("examples/benzene-toluene.toml")).unwrap();
+    let o = cost::optimise(&col, &Rates::default(), 1.05, 2.0, 6).unwrap();
+    assert_eq!(o.best, 0);
+    assert_eq!(o.refined, 1.05);
+}
+
+#[test]
+fn a_bad_sweep_is_refused() {
+    let col = spec::load(std::path::Path::new("examples/benzene-toluene.toml")).unwrap();
+    assert!(cost::optimise(&col, &Rates::default(), 0.9, 2.0, 5).is_err());
+    assert!(cost::optimise(&col, &Rates::default(), 1.1, 2.0, 2).is_err());
+}
