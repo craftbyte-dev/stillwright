@@ -461,6 +461,9 @@ struct McCabeArgs {
     /// Print every stage
     #[arg(long)]
     steps: bool,
+    /// Strip with live steam (the heavy component) instead of a reboiler
+    #[arg(long)]
+    open_steam: bool,
     /// Draw the McCabe Thiele diagram into this SVG file
     #[arg(long)]
     svg: Option<std::path::PathBuf>,
@@ -1280,7 +1283,11 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
         murphree: args.murphree,
     };
     let (nmin, _) = mccabe::minimum_stages(&curve, args.xd, args.xb)?;
-    let d = mccabe::design(&curve, &spec)?;
+    let d = if args.open_steam {
+        mccabe::open_steam(&curve, &spec)?
+    } else {
+        mccabe::design(&curve, &spec)?
+    };
     let (a, b) = (&mix.components[0].name, &mix.components[1].name);
     let mut s = format!(
         "{a} from {b} at {} kPa, {} liquid\n",
@@ -1304,10 +1311,19 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
         d.reflux / min.reflux,
         d.boilup
     );
-    s += &format!(
-        "stages {:.2} with the reboiler, feed on stage {} from the top\n",
-        d.stages, d.feed_stage
-    );
+    s += &if args.open_steam {
+        format!(
+            "stages {:.2} stripped by {} kmol/h of live {b}, feed on stage {} from the top\n",
+            d.stages,
+            tidy(d.v_strip),
+            d.feed_stage
+        )
+    } else {
+        format!(
+            "stages {:.2} with the reboiler, feed on stage {} from the top\n",
+            d.stages, d.feed_stage
+        )
+    };
     s += &format!(
         "distillate {} and bottoms {} kmol/h; above the feed L {} V {}, below L {} V {}\n",
         tidy(d.d),
@@ -1323,6 +1339,7 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
             flow: spec.feed,
             z: z.to_vec(),
         },
+        // with open steam there is no reboiler: the balance below still prices the steam's heat
         q,
         &energy::Stream {
             flow: d.d,

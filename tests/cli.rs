@@ -680,3 +680,22 @@ fn optimise_marks_the_cheapest_reflux() {
     assert_eq!(text.matches("  least").count(), 1, "{text}");
     assert!(text.contains("the cheapest reflux is about"), "{text}");
 }
+
+#[test]
+fn mccabe_can_strip_with_live_steam() {
+    let args = [
+        "mccabe",
+        "methanol",
+        "water",
+        "--zf",
+        "0.3",
+        "--xd",
+        "0.95",
+        "--xb",
+        "0.01",
+        "--open-steam",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("kmol/h of live water"), "{text}");
+}

@@ -324,3 +324,79 @@ fn stepping_past_an_azeotrope_is_refused() {
     let e = mccabe::minimum_stages(&c, 0.95, 0.01).unwrap_err();
     assert!(e.to_string().contains("azeotrope"), "{e}");
 }
+
+fn methanol_water() -> Mixture {
+    Mixture::with_builtin(component::find_all(&["methanol", "water"]).unwrap())
+}
+
+fn steam_spec() -> Spec {
+    Spec {
+        feed: 100.0,
+        zf: 0.3,
+        q: 1.0,
+        xd: 0.95,
+        xb: 0.01,
+        reflux: 1.5,
+        murphree: 1.0,
+    }
+}
+
+#[test]
+fn open_steam_balances_with_the_steam_counted_in() {
+    let m = methanol_water();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let s = steam_spec();
+    let d = mccabe::open_steam(&c, &s).unwrap();
+    // feed and steam in, distillate and bottoms out
+    close(s.feed + d.v_strip, d.d + d.b, 1e-9);
+    close(s.feed * s.zf, d.d * s.xd + d.b * s.xb, 1e-9);
+    close(d.l_strip, d.b, 1e-12);
+    // the stripping line passes through (xb, 0)
+    close(
+        d.stripping(s.xb, s.xb) - d.b * 0.0,
+        (d.b / d.v_strip) * (s.xb - s.xb),
+        1e-12,
+    );
+    close(d.stripping(s.xb, s.xb), 0.0, 1e-12);
+}
+
+#[test]
+fn open_steam_needs_more_stages_than_a_reboiler_but_no_reboiler() {
+    let m = methanol_water();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let s = steam_spec();
+    let steam = mccabe::open_steam(&c, &s).unwrap();
+    let boiled = mccabe::design(&c, &s).unwrap();
+    // the steam dilutes the bottoms, so the same bottoms fraction takes more stripping
+    assert!(
+        steam.stages > boiled.stages - 1.0,
+        "{} {}",
+        steam.stages,
+        boiled.stages
+    );
+    assert!(steam.b > boiled.b);
+    for w in steam.steps.windows(2) {
+        assert!(w[1].0 < w[0].0);
+    }
+}
+
+#[test]
+fn open_steam_refuses_a_feed_that_leaves_no_steam() {
+    let m = methanol_water();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let s = Spec {
+        q: -2.0,
+        reflux: 0.5,
+        ..steam_spec()
+    };
+    assert!(mccabe::open_steam(&c, &s).is_err());
+}

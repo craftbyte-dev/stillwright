@@ -157,12 +157,50 @@ pub fn flows(spec: &Spec) -> Design {
 /// Step off the stages of a design.
 pub fn design(curve: &Curve, spec: &Spec) -> Result<Design> {
     spec.validate()?;
-    let mut out = flows(spec);
+    let out = flows(spec);
     if out.v_strip <= 0.0 {
         return Err(Error::spec(
             "the feed is so superheated that no vapour is left to boil up below it",
         ));
     }
+    step(curve, spec, out)
+}
+
+/// Design a column stripped by live steam instead of a reboiler. The steam carries none of
+/// the light component and enters under the bottom stage, so the stripping line runs through
+/// (xb, 0) with the bottoms as its liquid and the steam as its vapour; the stages counted are
+/// all in the column.
+pub fn open_steam(curve: &Curve, spec: &Spec) -> Result<Design> {
+    spec.validate()?;
+    let d = spec.feed * (spec.zf - spec.q * spec.xb) / (spec.xd + spec.reflux * spec.xb);
+    let l = spec.reflux * d;
+    let v = l + d;
+    let b = l + spec.q * spec.feed;
+    let steam = v - (1.0 - spec.q) * spec.feed;
+    if steam <= 0.0 || d <= 0.0 {
+        return Err(Error::spec(
+            "the feed is so superheated that no steam is needed below it: there is no stripping section",
+        ));
+    }
+    let out = Design {
+        d,
+        b,
+        reflux: spec.reflux,
+        boilup: steam / b,
+        l,
+        v,
+        l_strip: b,
+        v_strip: steam,
+        cross: crossing(spec.zf, spec.q, spec.xd, spec.reflux),
+        steps: Vec::new(),
+        stages: 0.0,
+        feed_stage: 0,
+    };
+    step(curve, spec, out)
+}
+
+/// Step off the stages for flows already worked out.
+fn step(curve: &Curve, spec: &Spec, mut out: Design) -> Result<Design> {
     if out.cross.1 > curve.y(out.cross.0)? {
         return Err(Error::spec(format!(
             "a reflux ratio of {} is below the minimum: the operating lines cross above the equilibrium curve",
