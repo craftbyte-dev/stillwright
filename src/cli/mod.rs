@@ -462,8 +462,14 @@ struct McCabeArgs {
     #[arg(long)]
     steps: bool,
     /// Strip with live steam (the heavy component) instead of a reboiler
-    #[arg(long)]
+    #[arg(long, conflicts_with = "side_draw")]
     open_steam: bool,
+    /// Draw this much saturated liquid from the rectifying section
+    #[arg(long, requires = "side_x")]
+    side_draw: Option<String>,
+    /// Light fraction of the side stream
+    #[arg(long, requires = "side_draw")]
+    side_x: Option<f64>,
     /// Draw the McCabe Thiele diagram into this SVG file
     #[arg(long)]
     svg: Option<std::path::PathBuf>,
@@ -1283,8 +1289,19 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
         murphree: args.murphree,
     };
     let (nmin, _) = mccabe::minimum_stages(&curve, args.xd, args.xb)?;
+    let mut side_line = None;
     let d = if args.open_steam {
         mccabe::open_steam(&curve, &spec)?
+    } else if let (Some(flow), Some(xs)) = (&args.side_draw, args.side_x) {
+        let sd = mccabe::side_draw(&curve, &spec, units::molar_flow(flow)?, xs)?;
+        side_line = Some(format!(
+            "side stream {} kmol/h at {} from stage {}, {} kmol/h of liquid below it\n",
+            tidy(sd.side),
+            tidy(sd.xs),
+            sd.side_stage,
+            tidy(sd.l_middle)
+        ));
+        sd.design
     } else {
         mccabe::design(&curve, &spec)?
     };
@@ -1311,6 +1328,9 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
         d.reflux / min.reflux,
         d.boilup
     );
+    if let Some(line) = &side_line {
+        s += line;
+    }
     s += &if args.open_steam {
         format!(
             "stages {:.2} stripped by {} kmol/h of live {b}, feed on stage {} from the top\n",
@@ -1339,7 +1359,6 @@ fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
             flow: spec.feed,
             z: z.to_vec(),
         },
-        // with open steam there is no reboiler: the balance below still prices the steam's heat
         q,
         &energy::Stream {
             flow: d.d,

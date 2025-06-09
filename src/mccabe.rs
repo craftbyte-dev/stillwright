@@ -383,3 +383,129 @@ pub fn minimum_stages(curve: &Curve, xd: f64, xb: f64) -> Result<(f64, Vec<(f64,
         iterations: STAGE_LIMIT,
     })
 }
+
+/// A design with a saturated liquid side stream drawn from the rectifying section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SideDesign {
+    /// The top and bottom sections as in an ordinary design.
+    pub design: Design,
+    /// Side stream, kmol/h, and the liquid fraction it is drawn at.
+    pub side: f64,
+    pub xs: f64,
+    /// Liquid between the side draw and the feed, kmol/h.
+    pub l_middle: f64,
+    /// The stage the side stream is drawn from, from the top.
+    pub side_stage: usize,
+}
+
+impl SideDesign {
+    /// The middle operating line at liquid fraction `x`.
+    pub fn middle(&self, x: f64, xd: f64) -> f64 {
+        let d = &self.design;
+        self.l_middle / d.v * x + (d.d * xd + self.side * self.xs) / d.v
+    }
+}
+
+/// Design a column that draws `side` kmol/h of liquid at fraction `xs` from the rectifying
+/// section, from the first stage whose liquid falls to `xs`.
+pub fn side_draw(curve: &Curve, spec: &Spec, side: f64, xs: f64) -> Result<SideDesign> {
+    spec.validate()?;
+    if !(xs > spec.zf && xs < spec.xd) {
+        return Err(Error::spec(
+            "a rectifying side stream lies between the feed and the distillate",
+        ));
+    }
+    if !(side > 0.0 && side < spec.feed) {
+        return Err(Error::spec(
+            "the side stream must be a positive part of the feed",
+        ));
+    }
+    let f = spec.feed;
+    let d = (f * spec.zf - side * xs - (f - side) * spec.xb) / (spec.xd - spec.xb);
+    let b = f - side - d;
+    if d <= 0.0 || b <= 0.0 {
+        return Err(Error::spec(
+            "the side stream takes more of the light component than the feed brings",
+        ));
+    }
+    let l = spec.reflux * d;
+    let v = l + d;
+    let l_middle = l - side;
+    if l_middle <= 0.0 {
+        return Err(Error::spec(
+            "the side stream takes all the reflux: raise the reflux ratio",
+        ));
+    }
+    let l_strip = l_middle + spec.q * f;
+    let v_strip = v - (1.0 - spec.q) * f;
+    let mut out = SideDesign {
+        design: Design {
+            d,
+            b,
+            reflux: spec.reflux,
+            boilup: v_strip / b,
+            l,
+            v,
+            l_strip,
+            v_strip,
+            cross: (0.0, 0.0),
+            steps: Vec::new(),
+            stages: 0.0,
+            feed_stage: 0,
+        },
+        side,
+        xs,
+        l_middle,
+        side_stage: 0,
+    };
+    // where the middle line meets the q line
+    let mid_slope = l_middle / v;
+    let mid_cut = (d * spec.xd + side * xs) / v;
+    out.design.cross = if (spec.q - 1.0).abs() < 1e-12 {
+        (spec.zf, mid_slope * spec.zf + mid_cut)
+    } else {
+        let m = spec.q / (spec.q - 1.0);
+        let k = -spec.zf / (spec.q - 1.0);
+        let x = (mid_cut - k) / (m - mid_slope);
+        (x, mid_slope * x + mid_cut)
+    };
+    if out.design.cross.1 > curve.y(out.design.cross.0)? {
+        return Err(Error::spec(
+            "the operating lines cross above the equilibrium curve: raise the reflux",
+        ));
+    }
+    let mut section = 0;
+    let mut y = spec.xd;
+    let mut last_x = spec.xd;
+    for n in 1..=STAGE_LIMIT {
+        let x = curve.x(y)?;
+        out.design.steps.push((x, y));
+        if x <= spec.xb {
+            out.design.stages = (n - 1) as f64 + (last_x - spec.xb) / (last_x - x);
+            if out.design.feed_stage == 0 {
+                out.design.feed_stage = n;
+            }
+            return Ok(out);
+        }
+        if section == 0 && x <= xs {
+            section = 1;
+            out.side_stage = n;
+        }
+        if section == 1 && x < out.design.cross.0 {
+            section = 2;
+            out.design.feed_stage = n;
+        }
+        y = match section {
+            0 => out.design.rectifying(x, spec.xd),
+            1 => out.middle(x, spec.xd),
+            _ => out.design.stripping(x, spec.xb),
+        };
+        if y <= x + 1e-12 && n > 1 {
+            break;
+        }
+        last_x = x;
+    }
+    Err(Error::spec(format!(
+        "no design within {STAGE_LIMIT} stages: the operating lines pinch the equilibrium curve"
+    )))
+}

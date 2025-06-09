@@ -699,3 +699,30 @@ fn mccabe_can_strip_with_live_steam() {
     assert_eq!(code, 0, "{text}");
     assert!(text.contains("kmol/h of live water"), "{text}");
 }
+
+#[test]
+fn mccabe_takes_a_side_stream() {
+    let args = [
+        "mccabe",
+        "benzene",
+        "toluene",
+        "--zf",
+        "0.5",
+        "--xd",
+        "0.95",
+        "--xb",
+        "0.05",
+        "--reflux",
+        "3",
+        "--side-draw",
+        "10 kmol/h",
+        "--side-x",
+        "0.8",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("side stream 10 kmol/h at 0.8 from stage"),
+        "{text}"
+    );
+}

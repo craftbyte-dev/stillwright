@@ -355,11 +355,6 @@ fn open_steam_balances_with_the_steam_counted_in() {
     close(s.feed * s.zf, d.d * s.xd + d.b * s.xb, 1e-9);
     close(d.l_strip, d.b, 1e-12);
     // the stripping line passes through (xb, 0)
-    close(
-        d.stripping(s.xb, s.xb) - d.b * 0.0,
-        (d.b / d.v_strip) * (s.xb - s.xb),
-        1e-12,
-    );
     close(d.stripping(s.xb, s.xb), 0.0, 1e-12);
 }
 
@@ -399,4 +394,55 @@ fn open_steam_refuses_a_feed_that_leaves_no_steam() {
         ..steam_spec()
     };
     assert!(mccabe::open_steam(&c, &s).is_err());
+}
+
+#[test]
+fn a_side_stream_balances_and_is_drawn_where_the_liquid_matches_it() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let s = spec(3.0);
+    let sd = mccabe::side_draw(&c, &s, 10.0, 0.8).unwrap();
+    let d = &sd.design;
+    close(d.d + sd.side + d.b, 100.0, 1e-9);
+    close(d.d * 0.95 + 10.0 * 0.8 + d.b * 0.05, 50.0, 1e-9);
+    close(sd.l_middle, d.l - 10.0, 1e-12);
+    let (x_side, _) = d.steps[sd.side_stage - 1];
+    assert!(x_side <= 0.8);
+    if sd.side_stage > 1 {
+        assert!(d.steps[sd.side_stage - 2].0 > 0.8);
+    }
+    assert!(sd.side_stage < d.feed_stage);
+}
+
+#[test]
+fn a_side_stream_costs_stages_at_the_same_reflux() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let plain = mccabe::design(&c, &spec(3.0)).unwrap();
+    let sd = mccabe::side_draw(&c, &spec(3.0), 10.0, 0.8).unwrap();
+    assert!(
+        sd.design.stages > plain.stages,
+        "{} {}",
+        sd.design.stages,
+        plain.stages
+    );
+}
+
+#[test]
+fn a_side_stream_out_of_place_is_refused() {
+    let m = bt();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    assert!(mccabe::side_draw(&c, &spec(3.0), 10.0, 0.3).is_err());
+    assert!(mccabe::side_draw(&c, &spec(3.0), 0.0, 0.8).is_err());
+    // drawing more than the reflux
+    assert!(mccabe::side_draw(&c, &spec(0.2), 30.0, 0.8).is_err());
 }
