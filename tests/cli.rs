@@ -726,3 +726,39 @@ fn mccabe_takes_a_side_stream() {
         "{text}"
     );
 }
+
+#[test]
+fn swing_lays_out_the_two_columns() {
+    let args = [
+        "swing",
+        "ethanol",
+        "water",
+        "--zf",
+        "0.1",
+        "--pressures",
+        "20 kPa,10 bar",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("first column at 20 kPa takes the feed"),
+        "{text}"
+    );
+    assert!(text.contains("recycled"), "{text}");
+}
+
+#[test]
+fn swing_wants_exactly_two_pressures() {
+    let args = [
+        "swing",
+        "ethanol",
+        "water",
+        "--zf",
+        "0.1",
+        "--pressures",
+        "20 kPa",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 2);
+    assert!(text.contains("exactly two pressures"), "{text}");
+}

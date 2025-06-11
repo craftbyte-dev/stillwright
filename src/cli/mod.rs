@@ -27,6 +27,7 @@ use crate::shortcut;
 use crate::spec;
 pub use crate::spec::{parse_reflux, Reflux};
 use crate::svg;
+use crate::swing;
 use crate::thermo;
 use crate::trays;
 use crate::units;
@@ -221,6 +222,23 @@ enum Command {
     Rigorous(RigorousArgs),
     /// Batch distillation of a binary charge
     Batch(BatchArgs),
+    /// Pressure swing distillation across a pressure sensitive azeotrope
+    Swing {
+        light: String,
+        heavy: String,
+        /// Light fraction of the feed
+        #[arg(long)]
+        zf: f64,
+        /// The two pressures, separated by a comma
+        #[arg(long, value_delimiter = ',', default_value = "1 atm,10 bar")]
+        pressures: Vec<String>,
+        /// Light fraction of the light product
+        #[arg(long, default_value_t = 0.995)]
+        light_purity: f64,
+        /// Light fraction left in the heavy product
+        #[arg(long, default_value_t = 0.001)]
+        heavy_leak: f64,
+    },
     /// Fit activity coefficient constants of a binary to measured data
     Fit {
         first: String,
@@ -676,6 +694,52 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Shortcut(args) => shortcut_command(&args, out),
         Command::Rigorous(args) => rigorous_command(&args, out),
         Command::Batch(args) => batch_command(&args, out),
+        Command::Swing {
+            light,
+            heavy,
+            zf,
+            pressures,
+            light_purity,
+            heavy_leak,
+        } => {
+            let mix = Mixture::with_builtin(component::find_all(&[&light, &heavy])?);
+            let [a, b] = pressures.as_slice() else {
+                return Err(Error::spec(
+                    "give exactly two pressures, as in --pressures \"1 atm,10 bar\"",
+                ));
+            };
+            let (a, b) = (units::pressure(a)?, units::pressure(b)?);
+            let products = swing::Products {
+                light: light_purity,
+                heavy: heavy_leak,
+                ..swing::Products::default()
+            };
+            let w = swing::evaluate(&mix, zf, a, b, products)?;
+            let (l, h) = (&mix.components[0].name, &mix.components[1].name);
+            let mut s = format!(
+                "{l} and {h}: the azeotrope sits at {:.4} at {} kPa and {:.4} at {} kPa\n",
+                w.azeotrope_first,
+                tidy(w.p_first),
+                w.azeotrope_second,
+                tidy(w.p_second)
+            );
+            s += &format!(
+                "first column at {} kPa takes the feed: {h} out of the bottoms, distillate at {:.4}\n",
+                tidy(w.p_first),
+                w.xd_first
+            );
+            s += &format!(
+                "second column at {} kPa: {l} out of the bottoms, distillate at {:.4} back to the first\n",
+                tidy(w.p_second),
+                w.xd_second
+            );
+            s += &format!(
+                "per kmol of feed: {:.3} {h} product, {:.3} {l} product, {:.3} between the columns and {:.3} recycled\n",
+                w.heavy_product, w.light_product, w.transfer, w.recycle
+            );
+            write_out(out, &s)?;
+            Ok(0)
+        }
         Command::Fit {
             first,
             second,

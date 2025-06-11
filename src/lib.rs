@@ -27,6 +27,7 @@ pub mod rigorous;
 pub mod shortcut;
 pub mod spec;
 pub mod svg;
+pub mod swing;
 pub mod thermo;
 pub mod trays;
 pub mod units;
