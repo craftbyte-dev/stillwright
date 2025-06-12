@@ -1,0 +1,492 @@
+//! Commands that design, size and simulate a column.
+
+use super::*;
+
+pub(super) fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
+    let mix = mixture(
+        component::find_all(&[&args.light, &args.heavy])?,
+        args.ideal,
+    );
+    let p = units::pressure(&args.pressure)?;
+    let curve = mccabe::Curve { mix: &mix, p };
+    let z = [args.zf, 1.0 - args.zf];
+    let q = match (&args.q, &args.feed_temperature) {
+        (Some(q), _) => *q,
+        (None, Some(t)) => thermo::q_value(
+            &mix,
+            &z,
+            p,
+            thermo::FeedState::Temperature(units::temperature(t)?),
+        )?,
+        (None, None) => 1.0,
+    };
+    let min = mccabe::minimum_reflux(&curve, args.zf, q, args.xd, args.xb)?;
+    let reflux = parse_reflux(&args.reflux)?.resolve(min.reflux);
+    let spec = mccabe::Spec {
+        feed: units::molar_flow(&args.feed)?,
+        zf: args.zf,
+        q,
+        xd: args.xd,
+        xb: args.xb,
+        reflux,
+        murphree: args.murphree,
+    };
+    let (nmin, _) = mccabe::minimum_stages(&curve, args.xd, args.xb)?;
+    let mut side_line = None;
+    let d = if args.open_steam {
+        mccabe::open_steam(&curve, &spec)?
+    } else if let (Some(flow), Some(xs)) = (&args.side_draw, args.side_x) {
+        let sd = mccabe::side_draw(&curve, &spec, units::molar_flow(flow)?, xs)?;
+        side_line = Some(format!(
+            "side stream {} kmol/h at {} from stage {}, {} kmol/h of liquid below it\n",
+            tidy(sd.side),
+            tidy(sd.xs),
+            sd.side_stage,
+            tidy(sd.l_middle)
+        ));
+        sd.design
+    } else {
+        mccabe::design(&curve, &spec)?
+    };
+    let (a, b) = (&mix.components[0].name, &mix.components[1].name);
+    let mut s = format!(
+        "{a} from {b} at {} kPa, {} liquid\n",
+        tidy(p),
+        mix.activity.name()
+    );
+    s += &format!("feed q {:.3} ({})\n", q, describe_q(q));
+    s += &format!(
+        "minimum reflux {:.3}{}, minimum stages {:.2}\n",
+        min.reflux,
+        if min.tangent {
+            " (a tangent pinch)"
+        } else {
+            ""
+        },
+        nmin
+    );
+    s += &format!(
+        "reflux {:.3} ({:.2} times the minimum), boilup {:.3}\n",
+        d.reflux,
+        d.reflux / min.reflux,
+        d.boilup
+    );
+    if let Some(line) = &side_line {
+        s += line;
+    }
+    s += &if args.open_steam {
+        format!(
+            "stages {:.2} stripped by {} kmol/h of live {b}, feed on stage {} from the top\n",
+            d.stages,
+            tidy(d.v_strip),
+            d.feed_stage
+        )
+    } else {
+        format!(
+            "stages {:.2} with the reboiler, feed on stage {} from the top\n",
+            d.stages, d.feed_stage
+        )
+    };
+    s += &format!(
+        "distillate {} and bottoms {} kmol/h; above the feed L {} V {}, below L {} V {}\n",
+        tidy(d.d),
+        tidy(d.b),
+        tidy(d.l),
+        tidy(d.v),
+        tidy(d.l_strip),
+        tidy(d.v_strip)
+    );
+    let duty = energy::duties(
+        &mix,
+        &energy::Stream {
+            flow: spec.feed,
+            z: z.to_vec(),
+        },
+        q,
+        &energy::Stream {
+            flow: d.d,
+            z: vec![args.xd, 1.0 - args.xd],
+        },
+        &energy::Stream {
+            flow: d.b,
+            z: vec![args.xb, 1.0 - args.xb],
+        },
+        d.reflux,
+        p,
+    )?;
+    s += &duty_lines(&duty);
+    if let Some(path) = &args.svg {
+        let points: Vec<(f64, f64)> = (0..=100)
+            .map(|i| {
+                let x = i as f64 / 100.0;
+                curve.y(x).map(|y| (x, y))
+            })
+            .collect::<Result<_>>()?;
+        let title = format!("{a} and {b} at {} kPa, R {:.2}", tidy(p), d.reflux);
+        save(path, &svg::mccabe(&points, &d, &spec, &title))?;
+        s += &format!("diagram written to {}\n", path.display());
+    }
+    if args.steps {
+        s += &format!("{:>6} {:>8} {:>8}\n", "stage", "x", "y");
+        for (i, (x, y)) in d.steps.iter().enumerate() {
+            s += &format!("{:>6} {:>8.4} {:>8.4}\n", i + 1, x, y);
+        }
+    }
+    write_out(out, &s)?;
+    Ok(0)
+}
+
+pub(super) fn shortcut_command(args: &ShortcutArgs, out: &mut dyn Write) -> Result<u8> {
+    let (comps, feed) = parse_amounts(&args.feed)?;
+    let mix = mixture(comps, args.ideal);
+    let find = |name: &str| -> Result<usize> {
+        let c = component::find(name)?;
+        mix.index(&c.name)
+            .ok_or_else(|| Error::spec(format!("{} is not in the feed", c.name)))
+    };
+    let keys = shortcut::Keys {
+        light: find(&args.light)?,
+        heavy: find(&args.heavy)?,
+        light_recovery: args.recovery,
+        heavy_recovery: args.heavy_recovery.unwrap_or(args.recovery),
+    };
+    let p = units::pressure(&args.pressure)?;
+    let z = crate::numeric::normalise(&feed)?;
+    let q = feed_q(&mix, &z, p, args.q, args.feed_temperature.as_deref())?;
+    let choice = parse_reflux(&args.reflux)?;
+    let r = shortcut::design(&mix, &feed, p, q, keys, |rmin| choice.resolve(rmin))?;
+    let c = |t: f64| t - units::ZERO_CELSIUS;
+    let mut s = format!(
+        "shortcut design, {} to {} at {} kPa, feed q {:.3}\n",
+        mix.components[keys.light].name,
+        mix.components[keys.heavy].name,
+        tidy(p),
+        q
+    );
+    s += &format!(
+        "{:<15} {:>10} {:>11} {:>10} {:>7}\n",
+        "component", "feed", "distillate", "bottoms", "alpha"
+    );
+    for (i, comp) in mix.components.iter().enumerate() {
+        s += &format!(
+            "{:<15} {:>10.3} {:>11.3} {:>10.3} {:>7.3}\n",
+            comp.name, feed[i], r.split.d[i], r.split.b[i], r.split.alpha[i]
+        );
+    }
+    s += &format!(
+        "top {:.2} C, bottom {:.2} C\n",
+        c(r.split.t_top),
+        c(r.split.t_bottom)
+    );
+    s += &format!(
+        "minimum stages {:.2}, minimum reflux {:.3}\n",
+        r.split.nmin, r.underwood.reflux_min
+    );
+    s += &format!(
+        "reflux {:.3} ({:.2} times the minimum): {:.2} stages with the reboiler, feed on stage {}\n",
+        r.reflux,
+        r.reflux / r.underwood.reflux_min,
+        r.stages,
+        r.feed_stage()
+    );
+    let duty = energy::duties(
+        &mix,
+        &energy::Stream {
+            flow: feed.iter().sum(),
+            z: z.clone(),
+        },
+        q,
+        &energy::Stream::from_flows(&r.split.d),
+        &energy::Stream::from_flows(&r.split.b),
+        r.reflux,
+        p,
+    )?;
+    s += &duty_lines(&duty);
+    write_out(out, &s)?;
+    Ok(0)
+}
+
+pub(super) fn info(col: &spec::Column) -> Result<String> {
+    let c = |t: f64| t - units::ZERO_CELSIUS;
+    let z = col.z();
+    let bubble = col.mix.bubble_t(&z, col.p)?;
+    let dew = col.mix.dew_t(&z, col.p)?;
+    let q = col.q()?;
+    let mut s = format!(
+        "{}\npressure {} kPa, {} liquid\n",
+        col.name,
+        tidy(col.p),
+        col.mix.activity.name()
+    );
+    s += &format!(
+        "feed {} kmol/h, q {:.3} ({}), bubble point {:.2} C, dew point {:.2} C\n",
+        tidy(col.total_feed()),
+        q,
+        describe_q(q),
+        c(bubble.t),
+        c(dew.t)
+    );
+    s += &format!(
+        "{:<15} {:>9} {:>10} {:>9}\n",
+        "component", "fraction", "kmol/h", "nbp C"
+    );
+    for (i, comp) in col.mix.components.iter().enumerate() {
+        s += &format!(
+            "{:<15} {:>9.4} {:>10.3} {:>9.1}\n",
+            comp.name,
+            z[i],
+            col.feed[i],
+            c(comp.normal_boiling_point())
+        );
+    }
+    let k = &col.keys;
+    s += &format!(
+        "keys {} (light, {}% to the distillate) and {} (heavy, {}% to the bottoms)\n",
+        col.mix.components[k.light].name,
+        tidy(k.light_recovery * 100.0),
+        col.mix.components[k.heavy].name,
+        tidy(k.heavy_recovery * 100.0)
+    );
+    s += &match col.reflux {
+        Reflux::Ratio(r) => format!("reflux ratio {}\n", tidy(r)),
+        Reflux::TimesMinimum(m) => format!("reflux {} times the minimum\n", tidy(m)),
+    };
+    if col.murphree < 1.0 {
+        s += &format!("Murphree efficiency {}\n", tidy(col.murphree));
+    }
+    Ok(s)
+}
+
+pub(super) fn design_text(col: &spec::Column, d: &design::Summary, steps: bool) -> String {
+    let mut s = format!("{}: {}\n", col.name, d.method.describe());
+    s += &format!(
+        "minimum reflux {:.3}, minimum stages {:.2}\n",
+        d.reflux_min, d.nmin
+    );
+    s += &format!(
+        "reflux {:.3} ({:.2} times the minimum), {:.2} equilibrium stages with the reboiler, feed on stage {}\n",
+        d.reflux,
+        d.reflux / d.reflux_min,
+        d.stages,
+        d.feed_stage
+    );
+    s += &format!(
+        "{:<15} {:>11} {:>10}\n",
+        "component", "distillate", "bottoms"
+    );
+    for (i, c) in col.mix.components.iter().enumerate() {
+        s += &format!("{:<15} {:>11.3} {:>10.3}\n", c.name, d.d[i], d.b[i]);
+    }
+    s += &format!(
+        "{:<15} {:>11.3} {:>10.3}\n",
+        "total kmol/h",
+        d.distillate(),
+        d.bottoms()
+    );
+    s += &format!(
+        "above the feed L {} V {}, below L {} V {} kmol/h\n",
+        tidy(d.l),
+        tidy(d.v),
+        tidy(d.l_strip),
+        tidy(d.v_strip)
+    );
+    s += &duty_lines(&d.duties);
+    if steps && !d.steps.is_empty() {
+        s += &format!("{:>6} {:>8} {:>8}\n", "stage", "x", "y");
+        for (i, (x, y)) in d.steps.iter().enumerate() {
+            s += &format!("{:>6} {:>8.4} {:>8.4}\n", i + 1, x, y);
+        }
+    }
+    s
+}
+
+pub(super) fn packing_command(
+    file: &std::path::Path,
+    name: &str,
+    flood: f64,
+    out: &mut dyn Write,
+) -> Result<u8> {
+    if name == "list" {
+        let mut s = format!(
+            "{:<36} {:>8} {:>9} {:>7}\n",
+            "packing", "Fp 1/m", "a m2/m3", "HETP m"
+        );
+        for p in packing::CATALOGUE {
+            s += &format!(
+                "{:<36} {:>8.0} {:>9.0} {:>7.2}\n",
+                p.name,
+                p.fp,
+                p.area,
+                packing::hetp(p)
+            );
+        }
+        write_out(out, &s)?;
+        return Ok(0);
+    }
+    let col = spec::load(file)?;
+    let p = packing::find(name)?;
+    let d = design::run(&col)?;
+    let (top, bottom) = trays::loads(&col, &d)?;
+    let a = packing::size(&top, &p, flood)?;
+    let b = packing::size(&bottom, &p, flood)?;
+    let chosen = trays::standard_diameter(a.diameter.max(b.diameter));
+    let beds = packing::beds(&p, d.stages, d.feed_stage);
+    let mut s = format!(
+        "{}: {}, sized to {}% of flood\n",
+        col.name,
+        p.name,
+        tidy(flood * 100.0)
+    );
+    s += &format!(
+        "{:<8} {:>8} {:>10} {:>10} {:>9} {:>9}\n",
+        "section", "F_LV", "flood m/s", "diameter m", "at chosen", "dP Pa/m"
+    );
+    let mut problems = Vec::new();
+    let mut drop = 0.0;
+    for (sec, load, sz, height) in [
+        ("top", &top, &a, beds.rectifying),
+        ("bottom", &bottom, &b, beds.stripping),
+    ] {
+        let dp = packing::pressure_drop(load, &p, chosen);
+        drop += dp * height;
+        s += &format!(
+            "{:<8} {:>8.4} {:>10.3} {:>10.3} {:>8.0}% {:>9.0}\n",
+            sec,
+            sz.flow_parameter,
+            sz.u_flood,
+            sz.diameter,
+            100.0 * packing::percent_flood(load, &p, chosen),
+            dp
+        );
+        let wetting =
+            load.liquid_volume() * 3600.0 / (std::f64::consts::PI * chosen * chosen / 4.0);
+        if wetting < packing::min_wetting(&p) {
+            problems.push(format!(
+                "{sec} liquid rate of {wetting:.2} m3/m2h is below the {} this packing needs to wet",
+                packing::min_wetting(&p)
+            ));
+        }
+    }
+    s += &format!(
+        "diameter {} m, HETP {:.2} m: {:.1} m above the feed in {}, {:.1} m below in {}\n",
+        tidy(chosen),
+        packing::hetp(&p),
+        beds.rectifying,
+        plural(beds.rectifying_beds, "bed"),
+        beds.stripping,
+        plural(beds.stripping_beds, "bed")
+    );
+    s += &format!(
+        "packed height {:.1} m, pressure drop {:.1} kPa; {:.0} Pa/m at flood\n",
+        beds.total(),
+        drop / 1000.0,
+        packing::flood_pressure_drop(&p)
+    );
+    for p in &problems {
+        s += &format!("check: {p}\n");
+    }
+    write_out(out, &s)?;
+    Ok(if problems.is_empty() { 0 } else { 3 })
+}
+
+pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Result<u8> {
+    let col = spec::load(&args.file)?;
+    let d = design::run(&col)?;
+    let distillate = match &args.distillate {
+        Some(text) => units::molar_flow(text)?,
+        None => d.distillate(),
+    };
+    let setup = rigorous::Setup {
+        stages: args.stages.unwrap_or(d.whole_stages() + 1),
+        feed_stage: args.feed_stage.unwrap_or(d.feed_stage + 1),
+        feed: col.total_feed(),
+        z: col.z(),
+        q: d.q,
+        distillate,
+        reflux: args.reflux.unwrap_or(d.reflux),
+        p_top: col.p,
+        p_drop: units::pressure_difference(&args.stage_drop)?,
+    };
+    let targets = rigorous::Targets {
+        light: col.keys.light,
+        heavy: col.keys.heavy,
+        light_recovery: col.keys.light_recovery,
+        heavy_recovery: col.keys.heavy_recovery,
+    };
+    let (setup, p) = if args.meet {
+        rigorous::meet(&col.mix, &setup, &targets)?
+    } else if args.constant_overflow {
+        let p = rigorous::simulate(&col.mix, &setup)?;
+        (setup, p)
+    } else {
+        let p = rigorous::simulate_energy(&col.mix, &setup)?;
+        (setup, p)
+    };
+    let (lk, hk) = (col.keys.light, col.keys.heavy);
+    let names: Vec<String> = col.mix.components.iter().map(|c| c.name.clone()).collect();
+    let mut s = format!(
+        "{}: {} stages, feed on {}, distillate {} kmol/h, reflux {:.3}, {} in {} passes\n",
+        col.name,
+        setup.stages,
+        setup.feed_stage,
+        tidy(setup.distillate),
+        setup.reflux,
+        if args.constant_overflow {
+            "constant molal overflow"
+        } else {
+            "energy balanced"
+        },
+        p.iterations
+    );
+    s += &format!(
+        "{:>5} {:>8} {:>8} {:>9} {:>9} {:>9} {:>9}\n",
+        "stage",
+        "T C",
+        "P kPa",
+        "L kmol/h",
+        "V kmol/h",
+        short(&names[lk]),
+        short(&names[hk])
+    );
+    for j in 0..setup.stages {
+        s += &format!(
+            "{:>5} {:>8.2} {:>8.2} {:>9.2} {:>9.2} {:>9.4} {:>9.4}\n",
+            j + 1,
+            p.t[j] - units::ZERO_CELSIUS,
+            p.p[j],
+            p.l[j],
+            p.v[j],
+            p.x[j][lk],
+            p.x[j][hk]
+        );
+    }
+    let rec_l = p.d[lk] / col.feed[lk];
+    let rec_h = p.b[hk] / col.feed[hk];
+    s += &format!(
+        "{} to the distillate {:.2}% (asked {}%), {} to the bottoms {:.2}% (asked {}%)\n",
+        names[lk],
+        rec_l * 100.0,
+        tidy(col.keys.light_recovery * 100.0),
+        names[hk],
+        rec_h * 100.0,
+        tidy(col.keys.heavy_recovery * 100.0)
+    );
+    s += &format!(
+        "condenser {} kW, reboiler {} kW\n",
+        tidy(p.condenser),
+        tidy(p.reboiler)
+    );
+    if let Some(path) = &args.svg {
+        let t: Vec<f64> = p.t.iter().map(|t| t - units::ZERO_CELSIUS).collect();
+        save(path, &svg::profile(&names, &p.x, &t, &col.name))?;
+        s += &format!("profile written to {}\n", path.display());
+    }
+    write_out(out, &s)?;
+    let short_of = rec_l < col.keys.light_recovery - 1e-3 || rec_h < col.keys.heavy_recovery - 1e-3;
+    Ok(if short_of { 3 } else { 0 })
+}
+
+/// A component name cut to fit a narrow column.
+pub(super) fn short(name: &str) -> String {
+    name.chars().take(9).collect()
+}
