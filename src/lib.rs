@@ -29,6 +29,7 @@ pub mod spec;
 pub mod svg;
 pub mod swing;
 pub mod thermo;
+pub mod topics;
 pub mod trays;
 pub mod units;
 pub mod utilities;

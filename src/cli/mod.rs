@@ -32,6 +32,7 @@ pub use crate::spec::{parse_reflux, Reflux};
 use crate::svg;
 use crate::swing;
 use crate::thermo;
+use crate::topics;
 use crate::trays;
 use crate::units;
 use crate::utilities;
@@ -56,6 +57,11 @@ enum Command {
         quantity: String,
         /// The unit to express it in
         unit: String,
+    },
+    /// Explain the method behind a command; with no topic, list the topics
+    Explain {
+        /// The topic, or the start of its name
+        topic: Option<String>,
     },
     /// List the components in the built in library
     Components {
@@ -1140,6 +1146,27 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Info { file } => {
             let col = spec::load(&file)?;
             write_out(out, &columns::info(&col)?)?;
+            Ok(0)
+        }
+        Command::Explain { topic } => {
+            let text = match topic {
+                None => {
+                    let mut s = String::from("topics:\n");
+                    for t in topics::TOPICS {
+                        s += &format!("  {:<12} {}\n", t.name, t.summary);
+                    }
+                    s
+                }
+                Some(name) => {
+                    let t = topics::find(&name).ok_or_else(|| {
+                        Error::spec(format!(
+                            "no topic called {name:?}; run explain alone for the list"
+                        ))
+                    })?;
+                    format!("{}: {}\n\n{}", t.name, t.summary, topics::wrap(t.text, 88))
+                }
+            };
+            write_out(out, &text)?;
             Ok(0)
         }
         Command::Components { name } => {
