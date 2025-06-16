@@ -31,6 +31,7 @@ use crate::spec;
 pub use crate::spec::{parse_reflux, Reflux};
 use crate::svg;
 use crate::swing;
+use crate::template;
 use crate::thermo;
 use crate::topics;
 use crate::trays;
@@ -57,6 +58,18 @@ enum Command {
         quantity: String,
         /// The unit to express it in
         unit: String,
+    },
+    /// Write a first column description for a feed, as in: new benzene=0.4 toluene=0.6
+    New {
+        /// Components and fractions, as name=fraction
+        #[arg(required = true)]
+        feed: Vec<String>,
+        /// Feed flow in kmol/h
+        #[arg(long, default_value_t = 100.0)]
+        flow: f64,
+        /// The light and heavy keys, separated by a comma; picked from the feed if left out
+        #[arg(long, value_delimiter = ',')]
+        keys: Vec<String>,
     },
     /// Explain the method behind a command; with no topic, list the topics
     Explain {
@@ -1146,6 +1159,18 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Info { file } => {
             let col = spec::load(&file)?;
             write_out(out, &columns::info(&col)?)?;
+            Ok(0)
+        }
+        Command::New { feed, flow, keys } => {
+            let (comps, z) = parse_mixture(&feed)?;
+            let names: Vec<String> = comps.iter().map(|c| c.name.clone()).collect();
+            let keys = match keys.as_slice() {
+                [] => None,
+                [l, h] => Some((l.as_str(), h.as_str())),
+                _ => return Err(Error::spec("give two keys, as in --keys benzene,toluene")),
+            };
+            let d = template::draft(&names, &z, flow, keys)?;
+            write_out(out, &d.toml())?;
             Ok(0)
         }
         Command::Explain { topic } => {
