@@ -2,6 +2,8 @@
 //! for anything larger, with flows, duties and end temperatures in a single summary that the
 //! sizing and reporting steps build on.
 
+use serde::Serialize;
+
 use crate::energy::{self, Duties, Stream};
 use crate::error::Result;
 use crate::mccabe;
@@ -9,9 +11,11 @@ use crate::shortcut;
 use crate::spec::Column;
 
 /// How the stages were counted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Method {
+    #[serde(rename = "mccabe_thiele")]
     McCabeThiele,
+    #[serde(rename = "shortcut")]
     Shortcut,
 }
 
@@ -25,7 +29,7 @@ impl Method {
 }
 
 /// Everything later steps need to know about a design.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
     pub method: Method,
     pub q: f64,

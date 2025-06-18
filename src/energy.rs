@@ -5,6 +5,8 @@
 //! around the whole column, so it carries the feed's thermal condition and the sensible heat
 //! of both products.
 
+use serde::Serialize;
+
 use crate::error::{Error, Result};
 use crate::thermo;
 use crate::vle::Mixture;
@@ -31,7 +33,7 @@ impl Stream {
 }
 
 /// Heat duties and the temperatures they are delivered at.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Duties {
     /// Heat removed in the condenser, kW.
     pub condenser: f64,

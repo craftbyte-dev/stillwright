@@ -12,6 +12,8 @@
 // the stage balances index several parallel tables by stage and component at once
 #![allow(clippy::needless_range_loop)]
 
+use serde::Serialize;
+
 use crate::error::{Error, Result};
 use crate::numeric::{normalise, thomas};
 use crate::thermo;
@@ -73,7 +75,7 @@ impl Setup {
 }
 
 /// A converged column.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Profile {
     /// Stage temperatures, K, top first.
     pub t: Vec<f64>,

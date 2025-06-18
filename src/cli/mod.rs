@@ -162,6 +162,9 @@ enum Command {
         /// Print every McCabe Thiele stage of a binary
         #[arg(long)]
         steps: bool,
+        /// Print the design as JSON
+        #[arg(long, conflicts_with = "steps")]
+        json: bool,
     },
     /// Size sieve trays for the column in a description file
     Trays {
@@ -374,6 +377,9 @@ struct RigorousArgs {
     /// Draw the profile into this SVG file
     #[arg(long)]
     svg: Option<std::path::PathBuf>,
+    /// Print the profile as JSON
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -833,10 +839,19 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         } => {
             equilibrium::residue_command(&what, pressure.as_deref(), seeds, drawing.as_deref(), out)
         }
-        Command::Design { file, steps } => {
+        Command::Design { file, steps, json } => {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
-            write_out(out, &columns::design_text(&col, &d, steps))?;
+            let text = if json {
+                to_json(&Labelled {
+                    name: &col.name,
+                    components: col.mix.components.iter().map(|c| c.name.as_str()).collect(),
+                    result: &d,
+                })?
+            } else {
+                columns::design_text(&col, &d, steps)
+            };
+            write_out(out, &text)?;
             Ok(0)
         }
         Command::Trays {
@@ -1321,4 +1336,19 @@ pub fn plural(n: usize, word: &str) -> String {
     } else {
         format!("{n} {word}s")
     }
+}
+
+/// A result with the column name and component order beside it, for JSON output.
+#[derive(serde::Serialize)]
+pub(crate) struct Labelled<'a, T: serde::Serialize> {
+    pub name: &'a str,
+    pub components: Vec<&'a str>,
+    pub result: &'a T,
+}
+
+/// Pretty JSON with a closing newline.
+pub(crate) fn to_json<T: serde::Serialize>(value: &T) -> Result<String> {
+    serde_json::to_string_pretty(value)
+        .map(|s| s + "\n")
+        .map_err(|e| Error::range(format!("could not write JSON: {e}")))
 }

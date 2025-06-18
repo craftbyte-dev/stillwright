@@ -422,6 +422,15 @@ pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Resu
         let p = rigorous::simulate_energy(&col.mix, &setup)?;
         (setup, p)
     };
+    if args.json {
+        let text = to_json(&Labelled {
+            name: &col.name,
+            components: col.mix.components.iter().map(|c| c.name.as_str()).collect(),
+            result: &p,
+        })?;
+        write_out(out, &text)?;
+        return Ok(0);
+    }
     let (lk, hk) = (col.keys.light, col.keys.heavy);
     let names: Vec<String> = col.mix.components.iter().map(|c| c.name.clone()).collect();
     let mut s = format!(
