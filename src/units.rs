@@ -240,3 +240,89 @@ pub fn convert(text: &str, target: &str) -> Result<f64> {
     };
     Ok((base - origin) / step)
 }
+
+/// The units a report is written in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum System {
+    /// Celsius, kPa, kmol/h, kW and metres.
+    #[default]
+    Si,
+    /// Fahrenheit, psia, lbmol/h, MMBtu/h and feet.
+    Us,
+}
+
+/// Six significant figures without trailing zeros, as the reports print them.
+fn figures(v: f64) -> String {
+    crate::cli::tidy(v)
+}
+
+impl System {
+    /// A temperature given in kelvin, to `places` decimals.
+    pub fn temperature(self, k: f64, places: usize) -> String {
+        match self {
+            System::Si => format!("{:.places$} C", k - ZERO_CELSIUS),
+            System::Us => format!("{:.places$} F", (k - ZERO_CELSIUS) * 1.8 + 32.0),
+        }
+    }
+
+    /// An absolute pressure given in kPa.
+    pub fn pressure(self, kpa: f64) -> String {
+        match self {
+            System::Si => format!("{} kPa", figures(kpa)),
+            System::Us => format!("{} psia", figures((kpa / PSI * 100.0).round() / 100.0)),
+        }
+    }
+
+    /// A molar flow given in kmol/h, as a number in this system.
+    pub fn flow_value(self, kmol_h: f64) -> f64 {
+        match self {
+            System::Si => kmol_h,
+            System::Us => kmol_h / LBMOL,
+        }
+    }
+
+    /// The molar flow unit of this system.
+    pub fn flow_unit(self) -> &'static str {
+        match self {
+            System::Si => "kmol/h",
+            System::Us => "lbmol/h",
+        }
+    }
+
+    /// A molar flow given in kmol/h.
+    pub fn flow(self, kmol_h: f64) -> String {
+        format!("{} {}", figures(self.flow_value(kmol_h)), self.flow_unit())
+    }
+
+    /// A heat duty given in kW.
+    pub fn duty(self, kw: f64) -> String {
+        match self {
+            System::Si => format!("{} kW", figures(kw.round())),
+            System::Us => format!("{:.3} MMBtu/h", kw / BTU_PER_HOUR / 1e6),
+        }
+    }
+
+    /// A length given in metres.
+    pub fn length(self, m: f64) -> String {
+        match self {
+            System::Si => format!("{} m", figures((m * 100.0).round() / 100.0)),
+            System::Us => format!("{} ft", figures((m / FOOT * 100.0).round() / 100.0)),
+        }
+    }
+
+    /// A volumetric water flow given in m3/h.
+    pub fn water(self, m3_h: f64) -> String {
+        match self {
+            System::Si => format!("{} m3/h", figures((m3_h * 10.0).round() / 10.0)),
+            System::Us => format!("{} gpm", figures((m3_h * 4.402_868).round())),
+        }
+    }
+
+    /// A mass flow given in kg/h.
+    pub fn mass_flow(self, kg_h: f64) -> String {
+        match self {
+            System::Si => format!("{} kg/h", figures(kg_h.round())),
+            System::Us => format!("{} lb/h", figures((kg_h / 0.453_592_37).round())),
+        }
+    }
+}

@@ -46,6 +46,9 @@ use crate::vle::Mixture;
     about = "Distillation column design calculations"
 )]
 struct Cli {
+    /// Report in Fahrenheit, psia, lbmol/h, MMBtu/h and feet
+    #[arg(long, global = true)]
+    us: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -559,6 +562,11 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             };
         }
     };
+    let sys = if cli.us {
+        units::System::Us
+    } else {
+        units::System::Si
+    };
     match cli.command {
         Command::Convert { quantity, unit } => {
             let value = units::convert(&quantity, &unit)?;
@@ -718,8 +726,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             write_out(out, &s)?;
             Ok(0)
         }
-        Command::Mccabe(args) => columns::mccabe_command(&args, out),
-        Command::Shortcut(args) => columns::shortcut_command(&args, out),
+        Command::Mccabe(args) => columns::mccabe_command(&args, sys, out),
+        Command::Shortcut(args) => columns::shortcut_command(&args, sys, out),
         Command::Rigorous(args) => columns::rigorous_command(&args, out),
         Command::Batch(args) => still::batch_command(&args, out),
         Command::Swing {
@@ -849,7 +857,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                     result: &d,
                 })?
             } else {
-                columns::design_text(&col, &d, steps)
+                columns::design_text(&col, &d, steps, sys)
             };
             write_out(out, &text)?;
             Ok(0)
@@ -1028,15 +1036,15 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             };
             let u = utilities::draw(&d.duties, prices)?;
             let mut s = format!("{}\n", col.name);
-            s += &duty_lines(&d.duties);
-            s += &format!("cooling water {} m3/h\n", tidy(u.water));
+            s += &duty_lines(&d.duties, sys);
+            s += &format!("cooling water {}\n", sys.water(u.water));
             if let Some(l) = u.steam_level {
                 s += &format!(
-                    "{} at {} kPa gauge ({:.1} C): {} kg/h\n",
+                    "{} at {} kPa gauge ({}): {}\n",
                     l.name,
                     tidy(l.gauge),
-                    l.temperature() - units::ZERO_CELSIUS,
-                    tidy(u.steam)
+                    sys.temperature(l.temperature(), 1),
+                    sys.mass_flow(u.steam)
                 );
             }
             s += &format!(
@@ -1173,7 +1181,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         }
         Command::Info { file } => {
             let col = spec::load(&file)?;
-            write_out(out, &columns::info(&col)?)?;
+            write_out(out, &columns::info(&col, sys)?)?;
             Ok(0)
         }
         Command::New { feed, flow, keys } => {
@@ -1317,15 +1325,14 @@ fn feed_q(mix: &Mixture, z: &[f64], p: f64, q: Option<f64>, t: Option<&str>) -> 
     }
 }
 
-fn duty_lines(d: &energy::Duties) -> String {
-    let c = |t: f64| t - units::ZERO_CELSIUS;
+fn duty_lines(d: &energy::Duties, sys: units::System) -> String {
     format!(
-        "condenser {} kW from {:.1} to {:.1} C, reboiler {} kW at {:.1} C\n",
-        tidy(d.condenser),
-        c(d.t_condenser_in),
-        c(d.t_condenser_out),
-        tidy(d.reboiler),
-        c(d.t_reboiler)
+        "condenser {} from {} to {}, reboiler {} at {}\n",
+        sys.duty(d.condenser),
+        sys.temperature(d.t_condenser_in, 1),
+        sys.temperature(d.t_condenser_out, 1),
+        sys.duty(d.reboiler),
+        sys.temperature(d.t_reboiler, 1)
     )
 }
 

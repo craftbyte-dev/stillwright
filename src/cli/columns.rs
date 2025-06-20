@@ -2,7 +2,11 @@
 
 use super::*;
 
-pub(super) fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u8> {
+pub(super) fn mccabe_command(
+    args: &McCabeArgs,
+    sys: units::System,
+    out: &mut dyn Write,
+) -> Result<u8> {
     let mix = mixture(
         component::find_all(&[&args.light, &args.heavy])?,
         args.ideal,
@@ -114,7 +118,7 @@ pub(super) fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u
         d.reflux,
         p,
     )?;
-    s += &duty_lines(&duty);
+    s += &duty_lines(&duty, sys);
     if let Some(path) = &args.svg {
         let points: Vec<(f64, f64)> = (0..=100)
             .map(|i| {
@@ -136,7 +140,11 @@ pub(super) fn mccabe_command(args: &McCabeArgs, out: &mut dyn Write) -> Result<u
     Ok(0)
 }
 
-pub(super) fn shortcut_command(args: &ShortcutArgs, out: &mut dyn Write) -> Result<u8> {
+pub(super) fn shortcut_command(
+    args: &ShortcutArgs,
+    sys: units::System,
+    out: &mut dyn Write,
+) -> Result<u8> {
     let (comps, feed) = parse_amounts(&args.feed)?;
     let mix = mixture(comps, args.ideal);
     let find = |name: &str| -> Result<usize> {
@@ -201,42 +209,44 @@ pub(super) fn shortcut_command(args: &ShortcutArgs, out: &mut dyn Write) -> Resu
         r.reflux,
         p,
     )?;
-    s += &duty_lines(&duty);
+    s += &duty_lines(&duty, sys);
     write_out(out, &s)?;
     Ok(0)
 }
 
-pub(super) fn info(col: &spec::Column) -> Result<String> {
-    let c = |t: f64| t - units::ZERO_CELSIUS;
+pub(super) fn info(col: &spec::Column, sys: units::System) -> Result<String> {
     let z = col.z();
     let bubble = col.mix.bubble_t(&z, col.p)?;
     let dew = col.mix.dew_t(&z, col.p)?;
     let q = col.q()?;
     let mut s = format!(
-        "{}\npressure {} kPa, {} liquid\n",
+        "{}\npressure {}, {} liquid\n",
         col.name,
-        tidy(col.p),
+        sys.pressure(col.p),
         col.mix.activity.name()
     );
     s += &format!(
-        "feed {} kmol/h, q {:.3} ({}), bubble point {:.2} C, dew point {:.2} C\n",
-        tidy(col.total_feed()),
+        "feed {}, q {:.3} ({}), bubble point {}, dew point {}\n",
+        sys.flow(col.total_feed()),
         q,
         describe_q(q),
-        c(bubble.t),
-        c(dew.t)
+        sys.temperature(bubble.t, 2),
+        sys.temperature(dew.t, 2)
     );
     s += &format!(
-        "{:<15} {:>9} {:>10} {:>9}\n",
-        "component", "fraction", "kmol/h", "nbp C"
+        "{:<15} {:>9} {:>10} {:>12}\n",
+        "component",
+        "fraction",
+        sys.flow_unit(),
+        "boils at"
     );
     for (i, comp) in col.mix.components.iter().enumerate() {
         s += &format!(
-            "{:<15} {:>9.4} {:>10.3} {:>9.1}\n",
+            "{:<15} {:>9.4} {:>10.3} {:>12}\n",
             comp.name,
             z[i],
-            col.feed[i],
-            c(comp.normal_boiling_point())
+            sys.flow_value(col.feed[i]),
+            sys.temperature(comp.normal_boiling_point(), 1)
         );
     }
     let k = &col.keys;
@@ -257,7 +267,12 @@ pub(super) fn info(col: &spec::Column) -> Result<String> {
     Ok(s)
 }
 
-pub(super) fn design_text(col: &spec::Column, d: &design::Summary, steps: bool) -> String {
+pub(super) fn design_text(
+    col: &spec::Column,
+    d: &design::Summary,
+    steps: bool,
+    sys: units::System,
+) -> String {
     let mut s = format!("{}: {}\n", col.name, d.method.describe());
     s += &format!(
         "minimum reflux {:.3}, minimum stages {:.2}\n",
@@ -274,23 +289,25 @@ pub(super) fn design_text(col: &spec::Column, d: &design::Summary, steps: bool) 
         "{:<15} {:>11} {:>10}\n",
         "component", "distillate", "bottoms"
     );
+    let f = |v: f64| sys.flow_value(v);
     for (i, c) in col.mix.components.iter().enumerate() {
-        s += &format!("{:<15} {:>11.3} {:>10.3}\n", c.name, d.d[i], d.b[i]);
+        s += &format!("{:<15} {:>11.3} {:>10.3}\n", c.name, f(d.d[i]), f(d.b[i]));
     }
     s += &format!(
         "{:<15} {:>11.3} {:>10.3}\n",
-        "total kmol/h",
-        d.distillate(),
-        d.bottoms()
+        format!("total {}", sys.flow_unit()),
+        f(d.distillate()),
+        f(d.bottoms())
     );
     s += &format!(
-        "above the feed L {} V {}, below L {} V {} kmol/h\n",
-        tidy(d.l),
-        tidy(d.v),
-        tidy(d.l_strip),
-        tidy(d.v_strip)
+        "above the feed L {} V {}, below L {} V {} {}\n",
+        tidy(f(d.l)),
+        tidy(f(d.v)),
+        tidy(f(d.l_strip)),
+        tidy(f(d.v_strip)),
+        sys.flow_unit()
     );
-    s += &duty_lines(&d.duties);
+    s += &duty_lines(&d.duties, sys);
     if steps && !d.steps.is_empty() {
         s += &format!("{:>6} {:>8} {:>8}\n", "stage", "x", "y");
         for (i, (x, y)) in d.steps.iter().enumerate() {

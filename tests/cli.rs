@@ -762,3 +762,17 @@ fn swing_wants_exactly_two_pressures() {
     assert_eq!(code, 2);
     assert!(text.contains("exactly two pressures"), "{text}");
 }
+
+#[test]
+fn the_us_flag_reports_in_customary_units() {
+    let (code, text) = run(&["--us", "info", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("psia"), "{text}");
+    assert!(text.contains("lbmol/h"), "{text}");
+    assert!(text.contains(" F"), "{text}");
+    let (_, text) = run(&["design", "examples/depentaniser.toml", "--us"]);
+    assert!(text.contains("MMBtu/h"), "{text}");
+    assert!(text.contains("total lbmol/h"), "{text}");
+    let (_, text) = run(&["utilities", "examples/depentaniser.toml", "--us"]);
+    assert!(text.contains("gpm") && text.contains("lb/h"), "{text}");
+}

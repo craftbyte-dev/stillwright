@@ -133,3 +133,23 @@ fn amounts_read_in_moles() {
     assert!(units::amount("-1 kmol").is_err());
     assert!(units::amount("3 kg").is_err());
 }
+
+#[test]
+fn reports_write_in_either_system() {
+    use stillwright::units::System;
+    let si = System::Si;
+    let us = System::Us;
+    assert_eq!(si.temperature(373.15, 1), "100.0 C");
+    assert_eq!(us.temperature(373.15, 1), "212.0 F");
+    assert_eq!(si.pressure(101.325), "101.325 kPa");
+    assert_eq!(us.pressure(101.325), "14.7 psia");
+    assert_eq!(si.flow(45.359237), "45.3592 kmol/h");
+    assert_eq!(us.flow(45.359237), "100 lbmol/h");
+    assert_eq!(us.duty(293.0711), "1.000 MMBtu/h");
+    assert_eq!(si.duty(2711.3), "2711 kW");
+    assert_eq!(us.length(0.3048), "1 ft");
+    assert_eq!(si.length(1.9), "1.9 m");
+    assert_eq!(us.water(1.0), "4 gpm");
+    assert_eq!(us.mass_flow(453.59237), "1000 lb/h");
+    assert_eq!(System::default(), System::Si);
+}
