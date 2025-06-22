@@ -776,3 +776,39 @@ fn the_us_flag_reports_in_customary_units() {
     let (_, text) = run(&["utilities", "examples/depentaniser.toml", "--us"]);
     assert!(text.contains("gpm") && text.contains("lb/h"), "{text}");
 }
+
+#[test]
+fn rigorous_and_mccabe_write_csv() {
+    let dir = std::env::temp_dir().join(format!("stillwright-csv-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = dir.join("profile.csv");
+    let b = dir.join("steps.csv");
+    let (code, text) = run(&[
+        "rigorous",
+        "examples/benzene-toluene.toml",
+        "--csv",
+        a.to_str().unwrap(),
+    ]);
+    assert!(code == 0 || code == 3, "{text}");
+    assert!(text.contains("stage table written to"), "{text}");
+    let csv = std::fs::read_to_string(&a).unwrap();
+    assert!(csv.starts_with("stage,t_c,"), "{csv}");
+    let args = [
+        "mccabe",
+        "benzene",
+        "toluene",
+        "--zf",
+        "0.5",
+        "--xd",
+        "0.95",
+        "--xb",
+        "0.05",
+        "--csv",
+        b.to_str().unwrap(),
+    ];
+    let (code, _) = run(&args);
+    assert_eq!(code, 0);
+    let csv = std::fs::read_to_string(&b).unwrap();
+    assert!(csv.starts_with("stage,x,y\n1,"), "{csv}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -383,6 +383,9 @@ struct RigorousArgs {
     /// Print the profile as JSON
     #[arg(long)]
     json: bool,
+    /// Write the stage table to this CSV file
+    #[arg(long)]
+    csv: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -522,6 +525,9 @@ struct McCabeArgs {
     /// Draw the McCabe Thiele diagram into this SVG file
     #[arg(long)]
     svg: Option<std::path::PathBuf>,
+    /// Write the stages to this CSV file
+    #[arg(long)]
+    csv: Option<std::path::PathBuf>,
     /// Use Raoult's law even for a pair with a built in model
     #[arg(long)]
     ideal: bool,

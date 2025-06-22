@@ -130,6 +130,15 @@ pub(super) fn mccabe_command(
         save(path, &svg::mccabe(&points, &d, &spec, &title))?;
         s += &format!("diagram written to {}\n", path.display());
     }
+    if let Some(path) = &args.csv {
+        let header: Vec<String> = ["stage", "x", "y"].iter().map(|h| h.to_string()).collect();
+        let mut t = crate::table::Csv::new(&header);
+        for (i, (x, y)) in d.steps.iter().enumerate() {
+            t.numbers(&[(i + 1) as f64, *x, *y]);
+        }
+        save(path, &t.text())?;
+        s += &format!("stages written to {}\n", path.display());
+    }
     if args.steps {
         s += &format!("{:>6} {:>8} {:>8}\n", "stage", "x", "y");
         for (i, (x, y)) in d.steps.iter().enumerate() {
@@ -502,6 +511,10 @@ pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Resu
         tidy(p.condenser),
         tidy(p.reboiler)
     );
+    if let Some(path) = &args.csv {
+        save(path, &crate::table::profile(&names, &p).text())?;
+        s += &format!("stage table written to {}\n", path.display());
+    }
     if let Some(path) = &args.svg {
         let t: Vec<f64> = p.t.iter().map(|t| t - units::ZERO_CELSIUS).collect();
         save(path, &svg::profile(&names, &p.x, &t, &col.name))?;

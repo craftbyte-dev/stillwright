@@ -28,6 +28,7 @@ pub mod shortcut;
 pub mod spec;
 pub mod svg;
 pub mod swing;
+pub mod table;
 pub mod template;
 pub mod thermo;
 pub mod topics;
