@@ -812,3 +812,23 @@ fn rigorous_and_mccabe_write_csv() {
     assert!(csv.starts_with("stage,x,y\n1,"), "{csv}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn rigorous_takes_a_murphree_efficiency_and_a_side_stream() {
+    let args = [
+        "rigorous",
+        "examples/depentaniser.toml",
+        "--murphree",
+        "0.8",
+        "--side-stage",
+        "8",
+        "--side-flow",
+        "20 kmol/h",
+    ];
+    let (code, text) = run(&args);
+    assert!(code == 0 || code == 3, "{text}");
+    assert!(
+        text.contains("side stream 20 kmol/h from stage 8: "),
+        "{text}"
+    );
+}

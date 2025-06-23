@@ -432,6 +432,14 @@ pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Resu
         reflux: args.reflux.unwrap_or(d.reflux),
         p_top: col.p,
         p_drop: units::pressure_difference(&args.stage_drop)?,
+        murphree: args.murphree,
+        side: match (args.side_stage, &args.side_flow) {
+            (Some(stage), Some(flow)) => Some(rigorous::SideDraw {
+                stage,
+                flow: units::molar_flow(flow)?,
+            }),
+            _ => None,
+        },
     };
     let targets = rigorous::Targets {
         light: col.keys.light,
@@ -506,6 +514,20 @@ pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Resu
         rec_h * 100.0,
         tidy(col.keys.heavy_recovery * 100.0)
     );
+    if let Some(d) = setup.side {
+        let total: f64 = p.side.iter().sum();
+        let parts: Vec<String> = names
+            .iter()
+            .zip(&p.side)
+            .map(|(n, f)| format!("{n} {:.4}", f / total))
+            .collect();
+        s += &format!(
+            "side stream {} kmol/h from stage {}: {}\n",
+            tidy(d.flow),
+            d.stage,
+            parts.join(", ")
+        );
+    }
     s += &format!(
         "condenser {} kW, reboiler {} kW\n",
         tidy(p.condenser),

@@ -36,6 +36,19 @@ pub struct Setup {
     /// Pressure at the condenser and the drop per stage below it, kPa.
     pub p_top: f64,
     pub p_drop: f64,
+    /// Murphree vapour efficiency of the stages between the condenser and the reboiler.
+    pub murphree: f64,
+    /// A saturated liquid drawn from one stage.
+    pub side: Option<SideDraw>,
+}
+
+/// A liquid side stream.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SideDraw {
+    /// The stage it is drawn from, counted from 1 at the condenser.
+    pub stage: usize,
+    /// kmol/h
+    pub flow: f64,
 }
 
 impl Setup {
@@ -65,6 +78,23 @@ impl Setup {
                 "the reflux, top pressure and stage drop must be positive",
             ));
         }
+        if !(self.murphree > 0.0 && self.murphree <= 1.0) {
+            return Err(Error::spec(
+                "a Murphree efficiency lies above 0 and at most 1",
+            ));
+        }
+        if let Some(side) = self.side {
+            if side.stage < 2 || side.stage >= self.stages {
+                return Err(Error::spec(
+                    "a side stream is drawn from a stage between the condenser and the reboiler",
+                ));
+            }
+            if !(side.flow > 0.0 && side.flow < self.feed - self.distillate) {
+                return Err(Error::spec(
+                    "the side stream must be positive and leave some bottoms",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -93,6 +123,8 @@ pub struct Profile {
     /// Condenser and reboiler duties, kW.
     pub condenser: f64,
     pub reboiler: f64,
+    /// Component flows in the side stream, kmol/h; empty when there is none.
+    pub side: Vec<f64>,
     pub iterations: usize,
 }
 
@@ -115,8 +147,31 @@ fn cmo_flows(s: &Setup) -> (Vec<f64>, Vec<f64>) {
             vr - (1.0 - s.q) * s.feed
         };
     }
-    l[n - 1] = bottoms;
+    if let Some(side) = s.side {
+        for lj in l.iter_mut().skip(side.stage - 1) {
+            *lj -= side.flow;
+        }
+    }
+    l[n - 1] = bottoms - s.side.map_or(0.0, |d| d.flow);
     (l, v)
+}
+
+impl Setup {
+    /// Side stream leaving stage index `j` (from 0), kmol/h.
+    fn draw_at(&self, j: usize) -> f64 {
+        match self.side {
+            Some(d) if d.stage - 1 == j => d.flow,
+            _ => 0.0,
+        }
+    }
+
+    /// Side stream drawn at or above stage index `j`, kmol/h.
+    fn drawn_by(&self, j: usize) -> f64 {
+        match self.side {
+            Some(d) if d.stage - 1 <= j => d.flow,
+            _ => 0.0,
+        }
+    }
 }
 
 /// The most passes before giving up.
@@ -180,8 +235,10 @@ fn energy_flows(s: &Setup, h: &[f64], hv: &[f64], hf: f64) -> Result<(Vec<f64>, 
     for j in 1..n - 1 {
         // balance on stage j, written for the vapour arriving from stage j + 1
         let here = if j == f { s.feed } else { 0.0 };
-        let rhs =
-            (fed(j) - s.distillate) * h[j] - (fed(j - 1) - s.distillate) * h[j - 1] - here * hf;
+        let above = s.drawn_by(j - 1);
+        let rhs = (fed(j) - s.distillate - above) * h[j]
+            - (fed(j - 1) - s.distillate - above) * h[j - 1]
+            - here * hf;
         let next = (rhs - v[j] * (h[j - 1] - hv[j])) / (hv[j + 1] - h[j]);
         if !(next.is_finite() && next > 0.0) {
             return Err(Error::spec(
@@ -192,9 +249,9 @@ fn energy_flows(s: &Setup, h: &[f64], hv: &[f64], hf: f64) -> Result<(Vec<f64>, 
     }
     let mut l = vec![0.0; n];
     for j in 0..n - 1 {
-        l[j] = v[j + 1] + fed(j) - s.distillate;
+        l[j] = v[j + 1] + fed(j) - s.distillate - s.drawn_by(j);
     }
-    l[n - 1] = s.feed - s.distillate;
+    l[n - 1] = s.feed - s.distillate - s.drawn_by(n - 1);
     Ok((l, v))
 }
 
@@ -218,8 +275,33 @@ pub(crate) fn solve(
         .map(|j| top + (bottom - top) * j as f64 / (n - 1) as f64)
         .collect();
     let mut x: Vec<Vec<f64>> = vec![z.to_vec(); n];
+    let mut y_prev: Option<Vec<Vec<f64>>> = None;
+    // a Murphree efficiency below one turns each tray's K into E K + (1 - E) y_below / x,
+    // with the vapour from below taken from the last pass
+    let effective = |j: usize, k: Vec<f64>, x: &[f64], below: Option<&Vec<f64>>| -> Vec<f64> {
+        match below {
+            Some(yb) if s.murphree < 1.0 && j > 0 && j + 1 < n => k
+                .iter()
+                .zip(x)
+                .zip(yb)
+                .map(|((k, x), yb)| {
+                    if *x > 1e-14 {
+                        s.murphree * k + (1.0 - s.murphree) * yb / x
+                    } else {
+                        *k
+                    }
+                })
+                .collect(),
+            _ => k,
+        }
+    };
     for it in 1..=LIMIT {
-        let k: Vec<Vec<f64>> = (0..n).map(|j| mix.k_values(&x[j], t[j], p[j])).collect();
+        let k: Vec<Vec<f64>> = (0..n)
+            .map(|j| {
+                let below = y_prev.as_ref().and_then(|y| y.get(j + 1));
+                effective(j, mix.k_values(&x[j], t[j], p[j]), &x[j], below)
+            })
+            .collect();
         let mut raw = vec![vec![0.0; c]; n];
         for i in 0..c {
             let mut a = vec![0.0; n];
@@ -228,7 +310,7 @@ pub(crate) fn solve(
             let mut d = vec![0.0; n];
             for j in 0..n {
                 a[j] = if j > 0 { l[j - 1] } else { 0.0 };
-                let draw = if j == 0 { s.distillate } else { 0.0 };
+                let draw = if j == 0 { s.distillate } else { s.draw_at(j) };
                 let up = if j == 0 { 0.0 } else { v[j] * k[j][i] };
                 b[j] = -(l[j] + draw + up);
                 cc[j] = if j + 1 < n {
@@ -245,6 +327,15 @@ pub(crate) fn solve(
             }
         }
         let mut change = 0.0;
+        y_prev = Some(
+            (0..n)
+                .map(|j| {
+                    let xj = normalise(&raw[j]).unwrap_or_else(|_| x[j].clone());
+                    let yj: Vec<f64> = k[j].iter().zip(&xj).map(|(k, x)| k * x).collect();
+                    normalise(&yj).unwrap_or(yj)
+                })
+                .collect(),
+        );
         for j in 0..n {
             x[j] = normalise(&raw[j])?;
             let e = mix.bubble_t(&x[j], p[j])?;
@@ -267,14 +358,16 @@ pub(crate) fn solve(
         if change < 1e-10 * n as f64 {
             let (h, hv) = enthalpies(mix, &t, &x, &p)?;
             let condenser = (v[1] * hv[1] - (l[0] + s.distillate) * h[0]) / 3600.0;
-            let reboiler =
-                condenser + (s.distillate * h[0] + l[n - 1] * h[n - 1] - s.feed * hf) / 3600.0;
-            let y: Vec<Vec<f64>> = (0..n)
-                .map(|j| {
-                    let kj = mix.k_values(&x[j], t[j], p[j]);
-                    normalise(&kj.iter().zip(&x[j]).map(|(k, x)| k * x).collect::<Vec<_>>())
-                })
-                .collect::<Result<_>>()?;
+            let side_flow = s.side.map_or(0.0, |d| d.flow);
+            let side_h = s.side.map_or(0.0, |d| h[d.stage - 1]);
+            let reboiler = condenser
+                + (s.distillate * h[0] + l[n - 1] * h[n - 1] + side_flow * side_h - s.feed * hf)
+                    / 3600.0;
+            let y: Vec<Vec<f64>> = y_prev.unwrap_or_default();
+            let side: Vec<f64> = match s.side {
+                Some(d) => x[d.stage - 1].iter().map(|x| x * d.flow).collect(),
+                None => Vec::new(),
+            };
             let d: Vec<f64> = x[0].iter().map(|x| x * s.distillate).collect();
             let b: Vec<f64> = x[n - 1].iter().map(|x| x * l[n - 1]).collect();
             return Ok(Profile {
@@ -288,6 +381,7 @@ pub(crate) fn solve(
                 b,
                 condenser,
                 reboiler,
+                side,
                 iterations: it,
             });
         }

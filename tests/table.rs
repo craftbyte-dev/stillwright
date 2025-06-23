@@ -43,6 +43,8 @@ fn a_profile_table_has_a_row_per_stage_and_both_phases() {
         reflux: 2.0,
         p_top: 101.325,
         p_drop: 0.0,
+        murphree: 1.0,
+        side: None,
     };
     let p = rigorous::simulate(&m, &s).unwrap();
     let names = vec!["benzene".to_string(), "toluene".to_string()];

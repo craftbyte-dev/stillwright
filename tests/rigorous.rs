@@ -20,6 +20,8 @@ fn setup() -> Setup {
         reflux: 2.0,
         p_top: 101.325,
         p_drop: 0.0,
+        murphree: 1.0,
+        side: None,
     }
 }
 
@@ -294,4 +296,90 @@ fn recoveries_beyond_the_stages_are_refused() {
         ..setup()
     };
     assert!(rigorous::meet(&m, &short, &t).is_err());
+}
+
+#[test]
+fn a_murphree_efficiency_blunts_the_split() {
+    let m = bt();
+    let ideal = rigorous::simulate_energy(&m, &setup()).unwrap();
+    let real = rigorous::simulate_energy(
+        &m,
+        &Setup {
+            murphree: 0.6,
+            ..setup()
+        },
+    )
+    .unwrap();
+    assert!(
+        real.x[0][0] < ideal.x[0][0],
+        "{} {}",
+        real.x[0][0],
+        ideal.x[0][0]
+    );
+    for i in 0..2 {
+        close(real.d[i] + real.b[i], 50.0, 1e-6);
+    }
+    // the trays now fall short of equilibrium: the vapour off a tray is leaner than K x
+    let j = 5;
+    let k = m.k_values(&real.x[j], real.t[j], real.p[j]);
+    assert!(real.y[j][0] < k[0] * real.x[j][0]);
+    assert!(rigorous::simulate(
+        &m,
+        &Setup {
+            murphree: 1.5,
+            ..setup()
+        }
+    )
+    .is_err());
+}
+
+#[test]
+fn a_side_stream_balances_and_comes_off_its_stage() {
+    use stillwright::rigorous::SideDraw;
+    let m = Mixture::ideal(component::find_all(&["n-pentane", "n-hexane", "n-heptane"]).unwrap());
+    let s = Setup {
+        stages: 20,
+        feed_stage: 10,
+        z: vec![0.3, 0.4, 0.3],
+        distillate: 30.0,
+        reflux: 3.0,
+        side: Some(SideDraw {
+            stage: 6,
+            flow: 25.0,
+        }),
+        ..setup()
+    };
+    let p = rigorous::simulate_energy(&m, &s).unwrap();
+    for i in 0..3 {
+        close(p.d[i] + p.side[i] + p.b[i], 100.0 * s.z[i], 1e-6);
+    }
+    close(p.side.iter().sum::<f64>(), 25.0, 1e-9);
+    close(p.side[1] / 25.0, p.x[5][1], 1e-9);
+    // a hexane rich cut between the light top and the heavy bottom
+    assert!(p.side[1] / 25.0 > 0.4, "{:?}", p.side);
+    close(p.l[19], 100.0 - 30.0 - 25.0, 1e-9);
+    let cmo = rigorous::simulate(&m, &s).unwrap();
+    close(cmo.l[5], 3.0 * 30.0 - 25.0, 1e-9);
+}
+
+#[test]
+fn a_misplaced_side_stream_is_refused() {
+    use stillwright::rigorous::SideDraw;
+    let m = bt();
+    let at_top = Setup {
+        side: Some(SideDraw {
+            stage: 1,
+            flow: 5.0,
+        }),
+        ..setup()
+    };
+    assert!(rigorous::simulate(&m, &at_top).is_err());
+    let too_much = Setup {
+        side: Some(SideDraw {
+            stage: 5,
+            flow: 60.0,
+        }),
+        ..setup()
+    };
+    assert!(rigorous::simulate(&m, &too_much).is_err());
 }

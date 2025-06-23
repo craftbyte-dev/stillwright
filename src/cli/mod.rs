@@ -386,6 +386,15 @@ struct RigorousArgs {
     /// Write the stage table to this CSV file
     #[arg(long)]
     csv: Option<std::path::PathBuf>,
+    /// Murphree vapour efficiency of the trays
+    #[arg(long, default_value_t = 1.0)]
+    murphree: f64,
+    /// Draw a saturated liquid side stream from this stage
+    #[arg(long, requires = "side_flow")]
+    side_stage: Option<usize>,
+    /// Flow of the side stream
+    #[arg(long, requires = "side_stage")]
+    side_flow: Option<String>,
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
