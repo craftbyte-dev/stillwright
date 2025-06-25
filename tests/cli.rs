@@ -832,3 +832,10 @@ fn rigorous_takes_a_murphree_efficiency_and_a_side_stream() {
         "{text}"
     );
 }
+
+#[test]
+fn heatpump_weighs_power_against_steam() {
+    let (code, text) = run(&["heatpump", "examples/benzene-toluene.toml"]);
+    assert!(text.contains("coefficient of performance"), "{text}");
+    assert!(code == 0 || code == 3, "{text}");
+}

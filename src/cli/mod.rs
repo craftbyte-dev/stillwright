@@ -20,6 +20,7 @@ use crate::energy;
 use crate::error::{Error, Result};
 use crate::fit;
 use crate::flash;
+use crate::heatpump;
 use crate::mccabe;
 use crate::packing;
 use crate::pressure;
@@ -308,6 +309,23 @@ enum Command {
         /// Fraction of the capital charged each year
         #[arg(long, default_value_t = 0.2)]
         capital_charge: f64,
+        /// Price of a tonne of steam
+        #[arg(long, default_value_t = 25.0)]
+        steam_price: f64,
+    },
+    /// Compress the overhead to boil the bottoms: power against steam
+    Heatpump {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Temperature approach in the combined reboiler and condenser, kelvin
+        #[arg(long, default_value_t = 8.0)]
+        approach: f64,
+        /// Isentropic efficiency of the compressor
+        #[arg(long, default_value_t = 0.75)]
+        efficiency: f64,
+        /// Price of a kilowatt hour
+        #[arg(long, default_value_t = 0.10)]
+        power_price: f64,
         /// Price of a tonne of steam
         #[arg(long, default_value_t = 25.0)]
         steam_price: f64,
@@ -1159,6 +1177,62 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             );
             write_out(out, &s)?;
             Ok(0)
+        }
+        Command::Heatpump {
+            file,
+            approach,
+            efficiency,
+            power_price,
+            steam_price,
+        } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            let prices = utilities::Prices {
+                steam: steam_price,
+                ..utilities::Prices::default()
+            };
+            let h = heatpump::evaluate(&col, &d, approach, efficiency, power_price, prices)?;
+            let mut s = format!(
+                "{}: compress the overhead from {} to {} kPa, a ratio of {:.2}\n",
+                col.name,
+                tidy(h.suction),
+                tidy((h.discharge * 10.0).round() / 10.0),
+                h.pressure_ratio()
+            );
+            s += &format!(
+                "it then condenses at {} against bottoms at {}, leaving the compressor at {}\n",
+                sys.temperature(h.condense_at, 1),
+                sys.temperature(d.duties.t_reboiler, 1),
+                sys.temperature(h.t_discharge, 1)
+            );
+            s += &format!(
+                "compressor {} kW for a {} condenser: a coefficient of performance of {:.1}\n",
+                tidy(h.power.round()),
+                sys.duty(d.duties.condenser),
+                h.cop
+            );
+            s += &format!(
+                "each year: power {:.0} against steam {:.0}, {} {:.0}\n",
+                h.power_cost,
+                h.steam_cost,
+                if h.saving() >= 0.0 {
+                    "saving"
+                } else {
+                    "losing"
+                },
+                h.saving().abs()
+            );
+            let mut code = 0;
+            if h.pressure_ratio() > 3.0 {
+                s += "check: a ratio above 3 needs more than one stage of compression\n";
+                code = 3;
+            }
+            if h.saving() < 0.0 {
+                s += "check: the lift is too great for recompression to pay here\n";
+                code = 3;
+            }
+            write_out(out, &s)?;
+            Ok(code)
         }
         Command::Report { file, output } => {
             let col = spec::load(&file)?;

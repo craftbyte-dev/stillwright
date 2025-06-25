@@ -16,6 +16,7 @@ pub mod energy;
 pub mod error;
 pub mod fit;
 pub mod flash;
+pub mod heatpump;
 pub mod mccabe;
 pub mod numeric;
 pub mod packing;
