@@ -23,6 +23,7 @@ use crate::flash;
 use crate::heatpump;
 use crate::mccabe;
 use crate::packing;
+use crate::preheat;
 use crate::pressure;
 use crate::report;
 use crate::residue;
@@ -312,6 +313,17 @@ enum Command {
         /// Price of a tonne of steam
         #[arg(long, default_value_t = 25.0)]
         steam_price: f64,
+    },
+    /// Heat a cold feed with the hot bottoms and see what the reboiler saves
+    Preheat {
+        /// The column description, a TOML file, with a feed temperature
+        file: std::path::PathBuf,
+        /// Smallest temperature difference in the exchanger, kelvin
+        #[arg(long, default_value_t = 10.0)]
+        approach: f64,
+        /// Overall heat transfer coefficient, kW/(m2 K)
+        #[arg(long, default_value_t = 0.5)]
+        u: f64,
     },
     /// Compress the overhead to boil the bottoms: power against steam
     Heatpump {
@@ -1233,6 +1245,34 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             }
             write_out(out, &s)?;
             Ok(code)
+        }
+        Command::Preheat { file, approach, u } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            let h = preheat::evaluate(&col, &d, approach, u)?;
+            let mut s = format!(
+                "{}: {} passes from the bottoms to the feed\n",
+                col.name,
+                sys.duty(h.duty)
+            );
+            s += &format!(
+                "feed {} to {}, bottoms {} to {}, {:.0} m2 of exchanger\n",
+                sys.temperature(h.feed_in, 1),
+                sys.temperature(h.feed_out, 1),
+                sys.temperature(h.bottoms_in, 1),
+                sys.temperature(h.bottoms_out, 1),
+                h.area
+            );
+            s += &format!(
+                "feed q {:.3} to {:.3}; reboiler {} to {}, saving {}\n",
+                h.q_before,
+                h.q_after,
+                sys.duty(d.duties.reboiler),
+                sys.duty(h.after.duties.reboiler),
+                sys.duty(h.saved)
+            );
+            write_out(out, &s)?;
+            Ok(0)
         }
         Command::Report { file, output } => {
             let col = spec::load(&file)?;

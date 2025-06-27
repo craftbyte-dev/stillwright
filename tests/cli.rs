@@ -839,3 +839,14 @@ fn heatpump_weighs_power_against_steam() {
     assert!(text.contains("coefficient of performance"), "{text}");
     assert!(code == 0 || code == 3, "{text}");
 }
+
+#[test]
+fn preheat_reports_the_saving() {
+    let (code, text) = run(&["preheat", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("passes from the bottoms to the feed"),
+        "{text}"
+    );
+    assert!(text.contains("saving"), "{text}");
+}

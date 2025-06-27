@@ -20,6 +20,7 @@ pub mod heatpump;
 pub mod mccabe;
 pub mod numeric;
 pub mod packing;
+pub mod preheat;
 pub mod pressure;
 pub mod props;
 pub mod report;
