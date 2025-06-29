@@ -337,7 +337,16 @@ pub(crate) fn solve(
                 .collect(),
         );
         for j in 0..n {
-            x[j] = normalise(&raw[j])?;
+            let next = normalise(&raw[j])?;
+            // compositions can still be moving when the temperatures have settled, as in a
+            // nearly ideal pair, so both count toward convergence
+            change += 1e4
+                * next
+                    .iter()
+                    .zip(&x[j])
+                    .map(|(a, b)| (a - b).powi(2))
+                    .sum::<f64>();
+            x[j] = next;
             let e = mix.bubble_t(&x[j], p[j])?;
             change += (e.t - t[j]).powi(2);
             t[j] = e.t;
@@ -364,12 +373,20 @@ pub(crate) fn solve(
                 + (s.distillate * h[0] + l[n - 1] * h[n - 1] + side_flow * side_h - s.feed * hf)
                     / 3600.0;
             let y: Vec<Vec<f64>> = y_prev.unwrap_or_default();
+            // the distillate and side stream come from their stage liquids, which sum to their
+            // flows exactly; the bottoms are what is left of the feed, so every component
+            // balances exactly even before the last digit of convergence
+            let d: Vec<f64> = x[0].iter().map(|x| x * s.distillate).collect();
             let side: Vec<f64> = match s.side {
                 Some(d) => x[d.stage - 1].iter().map(|x| x * d.flow).collect(),
                 None => Vec::new(),
             };
-            let d: Vec<f64> = x[0].iter().map(|x| x * s.distillate).collect();
-            let b: Vec<f64> = x[n - 1].iter().map(|x| x * l[n - 1]).collect();
+            let b: Vec<f64> = (0..c)
+                .map(|i| {
+                    let taken = d[i] + side.get(i).copied().unwrap_or(0.0);
+                    (s.feed * z[i] - taken).max(0.0)
+                })
+                .collect();
             return Ok(Profile {
                 t,
                 p,
