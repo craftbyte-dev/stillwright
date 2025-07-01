@@ -69,3 +69,35 @@ fn a_binary_is_refused() {
     let m = Mixture::ideal(component::find_all(&["benzene", "toluene"]).unwrap());
     assert!(residue::curve(&m, 101.325, &[0.5, 0.5]).is_err());
 }
+
+#[test]
+fn a_curve_started_on_an_edge_stays_on_it() {
+    let m = ideal();
+    let c = residue::curve(&m, 101.325, &[0.5, 0.0, 0.5]).unwrap();
+    assert!(
+        c.points.iter().all(|x| x[1] < 1e-9),
+        "{:?}",
+        c.points.last()
+    );
+    assert!(c.light.x[0] > 0.999 && c.heavy.x[2] > 0.999);
+}
+
+#[test]
+fn a_curve_started_at_a_node_has_nowhere_to_go() {
+    let m = ideal();
+    let c = residue::curve(&m, 101.325, &[1.0, 0.0, 0.0]).unwrap();
+    assert_eq!(c.light.x, c.heavy.x);
+    let m = Mixture::with_builtin(component::find_all(&["acetone", "methanol", "water"]).unwrap());
+    let curves = residue::map(&m, 101.325, 4).unwrap();
+    let (light, _) = residue::nodes(&curves);
+    let az = light[0].0.x.clone();
+    let still = residue::curve(&m, 101.325, &az).unwrap();
+    assert!((still.light.t - still.heavy.t).abs() < 1e-6 || still.heavy.x[2] > 0.99);
+}
+
+#[test]
+fn a_map_needs_at_least_a_few_seeds() {
+    let m = ideal();
+    // anything under three divisions is raised to three, which has one interior seed
+    assert_eq!(residue::map(&m, 101.325, 1).unwrap().len(), 1);
+}
