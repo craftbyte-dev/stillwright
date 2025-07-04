@@ -138,3 +138,34 @@ fn reflux_resolves_against_the_minimum() {
     assert_eq!(parse_reflux("1.5x").unwrap().resolve(2.0), 3.0);
     assert_eq!(parse_reflux("4").unwrap().resolve(2.0), 4.0);
 }
+
+#[test]
+fn optional_sections_set_the_tray_packing_and_site_defaults() {
+    let c = spec::parse(BASE).unwrap();
+    assert_eq!(c.trays, stillwright::spec::TraySettings::default());
+    assert_eq!(c.packing.name, "pall 38");
+    close(c.site.prices.steam, 25.0, 1e-12);
+    let t = format!(
+        "{BASE}\n[trays]\nspacing = \"24 in\"\nflood = 0.75\nopen = 0.08\n\n[packing]\nname = \"pall 50\"\nflood = 0.65\n\n[utilities]\nwater_in = \"25 C\"\nsteam_price = 30\npower_price = 0.2\n"
+    );
+    let c = spec::parse(&t).unwrap();
+    close(c.trays.spacing, 0.6096, 1e-12);
+    close(c.trays.flood, 0.75, 1e-12);
+    assert_eq!(c.trays.open, Some(0.08));
+    assert_eq!(c.trays.weir, 0.05);
+    assert_eq!(c.packing.name, "pall 50");
+    close(c.packing.flood, 0.65, 1e-12);
+    close(c.site.prices.water_in, 298.15, 1e-12);
+    close(c.site.prices.steam, 30.0, 1e-12);
+    close(c.site.power_price, 0.2, 1e-12);
+    close(c.site.prices.hours, 8000.0, 1e-12);
+}
+
+#[test]
+fn a_mistyped_setting_is_named() {
+    let t = format!("{BASE}\n[trays]\nspacng = \"600 mm\"\n");
+    let e = spec::parse(&t).unwrap_err();
+    assert!(e.to_string().contains("spacng"), "{e}");
+    let t = format!("{BASE}\n[trays]\nspacing = \"wide\"\n");
+    assert!(spec::parse(&t).is_err());
+}

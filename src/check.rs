@@ -175,22 +175,28 @@ fn review_design(col: &Column, d: &Summary, out: &mut Vec<Finding>) -> Result<()
         }
     }
     let (top, bottom) = trays::loads(col, d)?;
-    let a = trays::size(&top, 0.6, 0.8, 1.0)?;
-    let b = trays::size(&bottom, 0.6, 0.8, 1.0)?;
+    let ts = &col.trays;
+    let a = trays::size(&top, ts.spacing, ts.flood, ts.system_factor)?;
+    let b = trays::size(&bottom, ts.spacing, ts.flood, ts.system_factor)?;
     let diameter = trays::standard_diameter(a.diameter.max(b.diameter));
     let mut layout = trays::Layout::standard(
         diameter,
-        0.6,
+        ts.spacing,
         a.downcomer_fraction.max(b.downcomer_fraction),
     );
-    if let Some(open) = trays::open_area_for(&layout, &[&top, &bottom], 0.7) {
+    layout.weir_height = ts.weir;
+    layout.hole_diameter = ts.hole;
+    if let Some(open) = ts
+        .open
+        .or_else(|| trays::open_area_for(&layout, &[&top, &bottom], ts.turndown))
+    {
         layout.hole_fraction = open;
     }
     for (name, load) in [("top", &top), ("bottom", &bottom)] {
-        for p in trays::hydraulics(&layout, load, 0.7, 1.0).problems() {
+        for p in trays::hydraulics(&layout, load, ts.turndown, ts.system_factor).problems() {
             note(
                 out,
-                format!("with standard sieve trays the {name} tray {p}"),
+                format!("with the trays as laid out the {name} tray {p}"),
             );
         }
     }

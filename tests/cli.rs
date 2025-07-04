@@ -332,12 +332,12 @@ fn design_runs_a_column_file() {
 #[test]
 fn trays_sizes_both_ends() {
     let (code, text) = run(&["trays", "examples/depentaniser.toml"]);
-    // the bottom downcomer of this example sits right at its backup limit
-    assert!(code == 0 || code == 3, "{text}");
+    assert_eq!(code, 0, "{text}");
     assert!(text.contains("sized to 80% of flood"), "{text}");
     assert!(text.lines().any(|l| l.starts_with("top ")), "{text}");
     assert!(text.lines().any(|l| l.starts_with("bottom ")), "{text}");
-    assert!(text.contains("\ndiameter 2 m, weir "), "{text}");
+    // the example's 700 mm spacing carries the vapour in a 1.9 m tower
+    assert!(text.contains("\ndiameter 1.9 m, weir "), "{text}");
     let (code, _) = run(&["trays", "examples/depentaniser.toml", "--spacing", "3 in"]);
     assert_eq!(code, 2);
 }
@@ -849,4 +849,25 @@ fn preheat_reports_the_saving() {
         "{text}"
     );
     assert!(text.contains("saving"), "{text}");
+}
+
+#[test]
+fn the_file_sets_tray_defaults_and_flags_override_them() {
+    let (code, text) = run(&["trays", "examples/depentaniser.toml"]);
+    assert!(text.contains("sieve trays at 700 mm spacing"), "{text}");
+    assert_eq!(code, 0, "{text}");
+    let (_, text) = run(&["trays", "examples/depentaniser.toml", "--spacing", "450 mm"]);
+    assert!(text.contains("sieve trays at 450 mm spacing"), "{text}");
+    let (_, text) = run(&["packing", "examples/depentaniser.toml"]);
+    assert!(
+        text.contains("structured 250 m2/m3 at 45 degrees"),
+        "{text}"
+    );
+    let (_, text) = run(&[
+        "packing",
+        "examples/depentaniser.toml",
+        "--packing",
+        "pall 50",
+    ]);
+    assert!(text.contains("metal pall rings 50 mm"), "{text}");
 }

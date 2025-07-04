@@ -13,3 +13,14 @@ heavy_key = "n-hexane"
 light_recovery = 0.98
 heavy_recovery = 0.99
 reflux = "1.25x"
+
+[trays]
+spacing = "700 mm"
+turndown = 0.6
+
+[packing]
+name = "structured 250 45"
+
+[utilities]
+water_in = "28 C"
+steam_price = 22.0

@@ -328,11 +328,11 @@ pub(super) fn design_text(
 
 pub(super) fn packing_command(
     file: &std::path::Path,
-    name: &str,
-    flood: f64,
+    name: Option<&str>,
+    flood: Option<f64>,
     out: &mut dyn Write,
 ) -> Result<u8> {
-    if name == "list" {
+    if name == Some("list") {
         let mut s = format!(
             "{:<36} {:>8} {:>9} {:>7}\n",
             "packing", "Fp 1/m", "a m2/m3", "HETP m"
@@ -350,7 +350,8 @@ pub(super) fn packing_command(
         return Ok(0);
     }
     let col = spec::load(file)?;
-    let p = packing::find(name)?;
+    let p = packing::find(name.unwrap_or(&col.packing.name))?;
+    let flood = flood.unwrap_or(col.packing.flood);
     let d = design::run(&col)?;
     let (top, bottom) = trays::loads(&col, &d)?;
     let a = packing::size(&top, &p, flood)?;

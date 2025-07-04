@@ -90,7 +90,8 @@ jobs:
           expect 0 $sw design examples/depentaniser.toml
           expect 0 $sw design examples/benzene-toluene.toml --steps
           expect 0 $sw trays examples/benzene-toluene.toml
-          expect 3 $sw trays examples/depentaniser.toml
+          expect 0 $sw trays examples/depentaniser.toml
+          expect 3 $sw trays examples/depentaniser.toml --spacing "450 mm" --turndown 0.4
           expect 0 $sw packing examples/depentaniser.toml --packing "250 45"
           expect 0 $sw check examples/benzene-toluene.toml
           expect 0 $sw pressure examples/depentaniser.toml

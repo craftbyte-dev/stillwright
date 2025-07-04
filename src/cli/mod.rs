@@ -175,24 +175,24 @@ enum Command {
     Trays {
         /// The column description, a TOML file
         file: std::path::PathBuf,
-        /// Tray spacing
-        #[arg(long, default_value = "600 mm")]
-        spacing: String,
-        /// Fraction of flood to design to
-        #[arg(long, default_value_t = 0.8)]
-        flood: f64,
-        /// System factor for foaming, 1 for a non foaming system
-        #[arg(long, default_value_t = 1.0)]
-        system_factor: f64,
-        /// Share of the design loads the trays must still handle without weeping
-        #[arg(long, default_value_t = 0.7)]
-        turndown: f64,
-        /// Outlet weir height
-        #[arg(long, default_value = "50 mm")]
-        weir: String,
-        /// Hole diameter
-        #[arg(long, default_value = "5 mm")]
-        hole: String,
+        /// Tray spacing [file or 600 mm]
+        #[arg(long)]
+        spacing: Option<String>,
+        /// Fraction of flood to design to [file or 0.8]
+        #[arg(long)]
+        flood: Option<f64>,
+        /// System factor for foaming, 1 for a non foaming system [file or 1]
+        #[arg(long)]
+        system_factor: Option<f64>,
+        /// Share of the design loads the trays must still handle without weeping [file or 0.7]
+        #[arg(long)]
+        turndown: Option<f64>,
+        /// Outlet weir height [file or 50 mm]
+        #[arg(long)]
+        weir: Option<String>,
+        /// Hole diameter [file or 5 mm]
+        #[arg(long)]
+        hole: Option<String>,
         /// Hole area as a share of the active area; chosen to stop weeping if left out
         #[arg(long)]
         open: Option<f64>,
@@ -224,29 +224,30 @@ enum Command {
     Utilities {
         /// The column description, a TOML file
         file: std::path::PathBuf,
-        /// Price of a tonne of steam
-        #[arg(long, default_value_t = 25.0)]
-        steam_price: f64,
-        /// Price of a cubic metre of cooling water
-        #[arg(long, default_value_t = 0.05)]
-        water_price: f64,
-        /// Hours run in a year
-        #[arg(long, default_value_t = 8000.0)]
-        hours: f64,
-        /// Cooling water supply temperature
-        #[arg(long, default_value = "30 C")]
-        water_in: String,
+        /// Price of a tonne of steam [file or 25]
+        #[arg(long)]
+        steam_price: Option<f64>,
+        /// Price of a cubic metre of cooling water [file or 0.05]
+        #[arg(long)]
+        water_price: Option<f64>,
+        /// Hours run in a year [file or 8000]
+        #[arg(long)]
+        hours: Option<f64>,
+        /// Cooling water supply temperature [file or 30 C]
+        #[arg(long)]
+        water_in: Option<String>,
     },
     /// Size a packed column for the column in a description file
     Packing {
         /// The column description, a TOML file
         file: std::path::PathBuf,
         /// The packing, by a fragment of its catalogue name; "list" prints the catalogue
-        #[arg(long, default_value = "pall 38")]
-        packing: String,
-        /// Fraction of flood to design to
-        #[arg(long, default_value_t = 0.7)]
-        flood: f64,
+        /// [file or pall 38]
+        #[arg(long)]
+        packing: Option<String>,
+        /// Fraction of flood to design to [file or 0.7]
+        #[arg(long)]
+        flood: Option<f64>,
     },
     /// Simulate the column stage by stage, starting from its design
     Rigorous(RigorousArgs),
@@ -310,9 +311,9 @@ enum Command {
         /// Fraction of the capital charged each year
         #[arg(long, default_value_t = 0.2)]
         capital_charge: f64,
-        /// Price of a tonne of steam
-        #[arg(long, default_value_t = 25.0)]
-        steam_price: f64,
+        /// Price of a tonne of steam [file or 25]
+        #[arg(long)]
+        steam_price: Option<f64>,
     },
     /// Heat a cold feed with the hot bottoms and see what the reboiler saves
     Preheat {
@@ -920,7 +921,20 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         } => {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
-            let ts = units::length(&spacing)?;
+            let t = &col.trays;
+            let length = |v: &Option<String>, fallback: f64| -> Result<f64> {
+                v.as_deref()
+                    .map(units::length)
+                    .transpose()
+                    .map(|v| v.unwrap_or(fallback))
+            };
+            let ts = length(&spacing, t.spacing)?;
+            let flood = flood.unwrap_or(t.flood);
+            let system_factor = system_factor.unwrap_or(t.system_factor);
+            let turndown = turndown.unwrap_or(t.turndown);
+            let (weir, hole) = (length(&weir, t.weir)?, length(&hole, t.hole)?);
+            let open = open.or(t.open);
+            let efficiency = efficiency.or(t.efficiency);
             let (top, bottom) = trays::loads(&col, &d)?;
             let a = trays::size(&top, ts, flood, system_factor)?;
             let b = trays::size(&bottom, ts, flood, system_factor)?;
@@ -955,8 +969,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             }
             let mut layout =
                 trays::Layout::standard(chosen, ts, a.downcomer_fraction.max(b.downcomer_fraction));
-            layout.weir_height = units::length(&weir)?;
-            layout.hole_diameter = units::length(&hole)?;
+            layout.weir_height = weir;
+            layout.hole_diameter = hole;
             let open = match open {
                 Some(f) => f,
                 None => trays::open_area_for(&layout, &[&top, &bottom], turndown).unwrap_or(0.04),
@@ -1072,12 +1086,17 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         } => {
             let col = spec::load(&file)?;
             let d = design::run(&col)?;
+            let site = col.site.prices;
+            let hours = hours.unwrap_or(site.hours);
             let prices = utilities::Prices {
-                steam: steam_price,
-                water: water_price,
+                steam: steam_price.unwrap_or(site.steam),
+                water: water_price.unwrap_or(site.water),
                 hours,
-                water_in: units::temperature(&water_in)?,
-                ..utilities::Prices::default()
+                water_in: match water_in {
+                    Some(t) => units::temperature(&t)?,
+                    None => site.water_in,
+                },
+                ..site
             };
             let u = utilities::draw(&d.duties, prices)?;
             let mut s = format!("{}\n", col.name);
@@ -1107,7 +1126,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             file,
             packing: name,
             flood,
-        } => columns::packing_command(&file, &name, flood, out),
+        } => columns::packing_command(&file, name.as_deref(), flood, out),
         Command::Cost {
             file,
             vessel_price,
@@ -1119,9 +1138,12 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             let mut rates = cost::Rates {
                 vessel: vessel_price,
                 capital_charge,
+                prices: col.site.prices,
                 ..cost::Rates::default()
             };
-            rates.prices.steam = steam_price;
+            if let Some(price) = steam_price {
+                rates.prices.steam = price;
+            }
             let k = cost::cost(&col, &d, &rates)?;
             let mut s = format!(
                 "{}: {} m across, {:.1} m tall, {} trays\n",

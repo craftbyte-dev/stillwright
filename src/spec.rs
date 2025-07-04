@@ -33,6 +33,7 @@ use crate::error::{Error, Result};
 use crate::shortcut::Keys;
 use crate::thermo::{self, FeedState};
 use crate::units;
+use crate::utilities::Prices;
 use crate::vle::Mixture;
 
 /// How a reflux ratio was asked for.
@@ -84,6 +85,147 @@ struct FileSpec {
     feed: FeedSpec,
     column: ColumnSpec,
     model: Option<ModelSpec>,
+    trays: Option<TraysSpec>,
+    packing: Option<PackingSpec>,
+    utilities: Option<SiteSpec>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct TraysSpec {
+    spacing: Option<String>,
+    flood: Option<f64>,
+    system_factor: Option<f64>,
+    turndown: Option<f64>,
+    weir: Option<String>,
+    hole: Option<String>,
+    open: Option<f64>,
+    efficiency: Option<f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct PackingSpec {
+    name: Option<String>,
+    flood: Option<f64>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct SiteSpec {
+    water_in: Option<String>,
+    water_rise: Option<f64>,
+    steam_price: Option<f64>,
+    water_price: Option<f64>,
+    power_price: Option<f64>,
+    hours: Option<f64>,
+}
+
+/// How the trays are laid out and how hard they are run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TraySettings {
+    /// m
+    pub spacing: f64,
+    /// Fraction of flood to design to.
+    pub flood: f64,
+    pub system_factor: f64,
+    /// Share of the design loads the trays must handle without weeping.
+    pub turndown: f64,
+    /// Weir height and hole diameter, m.
+    pub weir: f64,
+    pub hole: f64,
+    /// Hole share of the active area; chosen to stop weeping when `None`.
+    pub open: Option<f64>,
+    /// Overall efficiency; O'Connell's when `None`.
+    pub efficiency: Option<f64>,
+}
+
+impl Default for TraySettings {
+    fn default() -> Self {
+        TraySettings {
+            spacing: 0.6,
+            flood: 0.8,
+            system_factor: 1.0,
+            turndown: 0.7,
+            weir: 0.05,
+            hole: 0.005,
+            open: None,
+            efficiency: None,
+        }
+    }
+}
+
+/// Which packing a packed design uses and how hard it is run.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PackingSettings {
+    pub name: String,
+    pub flood: f64,
+}
+
+impl Default for PackingSettings {
+    fn default() -> Self {
+        PackingSettings {
+            name: "pall 38".to_string(),
+            flood: 0.7,
+        }
+    }
+}
+
+/// The site's utilities and prices.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Site {
+    pub prices: Prices,
+    /// Price of a kilowatt hour.
+    pub power_price: f64,
+}
+
+impl Default for Site {
+    fn default() -> Self {
+        Site {
+            prices: Prices::default(),
+            power_price: 0.10,
+        }
+    }
+}
+
+fn tray_settings(t: Option<TraysSpec>) -> Result<TraySettings> {
+    let t = t.unwrap_or_default();
+    let d = TraySettings::default();
+    let length = |v: Option<String>, fallback: f64| -> Result<f64> {
+        v.map(|s| units::length(&s))
+            .transpose()
+            .map(|v| v.unwrap_or(fallback))
+    };
+    Ok(TraySettings {
+        spacing: length(t.spacing, d.spacing)?,
+        flood: t.flood.unwrap_or(d.flood),
+        system_factor: t.system_factor.unwrap_or(d.system_factor),
+        turndown: t.turndown.unwrap_or(d.turndown),
+        weir: length(t.weir, d.weir)?,
+        hole: length(t.hole, d.hole)?,
+        open: t.open,
+        efficiency: t.efficiency,
+    })
+}
+
+fn site(s: Option<SiteSpec>) -> Result<Site> {
+    let s = s.unwrap_or_default();
+    let d = Site::default();
+    Ok(Site {
+        prices: Prices {
+            water_in: s
+                .water_in
+                .map(|t| units::temperature(&t))
+                .transpose()?
+                .unwrap_or(d.prices.water_in),
+            water_rise: s.water_rise.unwrap_or(d.prices.water_rise),
+            steam: s.steam_price.unwrap_or(d.prices.steam),
+            water: s.water_price.unwrap_or(d.prices.water),
+            hours: s.hours.unwrap_or(d.prices.hours),
+            ..d.prices
+        },
+        power_price: s.power_price.unwrap_or(d.power_price),
+    })
 }
 
 #[derive(Deserialize)]
@@ -150,6 +292,9 @@ pub struct Column {
     pub keys: Keys,
     pub reflux: Reflux,
     pub murphree: f64,
+    pub trays: TraySettings,
+    pub packing: PackingSettings,
+    pub site: Site,
 }
 
 impl Column {
@@ -279,6 +424,16 @@ pub fn parse(text: &str) -> Result<Column> {
         reflux: parse_reflux(f.column.reflux.as_deref().unwrap_or("1.3x"))?,
         murphree,
         mix,
+        trays: tray_settings(f.trays)?,
+        packing: {
+            let p = f.packing.unwrap_or_default();
+            let d = PackingSettings::default();
+            PackingSettings {
+                name: p.name.unwrap_or(d.name),
+                flood: p.flood.unwrap_or(d.flood),
+            }
+        },
+        site: site(f.utilities)?,
     })
 }
 
