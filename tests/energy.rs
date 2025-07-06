@@ -98,3 +98,19 @@ fn a_stream_from_flows_keeps_its_fractions() {
     assert_eq!(s.z, vec![0.75, 0.25]);
     assert_eq!(Stream::from_flows(&[0.0, 0.0]).z, vec![0.0, 0.0]);
 }
+
+#[test]
+fn a_partial_condenser_condenses_only_the_reflux() {
+    let m = bt();
+    let (f, d, b) = streams();
+    let total = energy::duties(&m, &f, 1.0, &d, &b, 2.0, 101.325).unwrap();
+    let partial = energy::duties_partial(&m, &f, 1.0, &d, &b, 2.0, 101.325).unwrap();
+    // reflux 100 of the 150 kmol/h top vapour is condensed: about two thirds of the duty
+    let ratio = partial.condenser / total.condenser;
+    assert!(ratio > 0.6 && ratio < 0.72, "{ratio}");
+    // the vapour distillate carries its heat out, so the reboiler duty is unchanged
+    assert!((partial.reboiler - total.reboiler).abs() / total.reboiler < 0.02);
+    // the drum sits at the distillate's dew point, warmer than its bubble point
+    assert!(partial.t_condenser_out > total.t_condenser_out);
+    assert!(energy::duties_partial(&m, &f, 1.0, &d, &b, -1.0, 101.325).is_err());
+}

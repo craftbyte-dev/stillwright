@@ -248,6 +248,7 @@ struct ColumnSpec {
     heavy_recovery: Option<f64>,
     reflux: Option<String>,
     murphree: Option<f64>,
+    condenser: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -292,6 +293,8 @@ pub struct Column {
     pub keys: Keys,
     pub reflux: Reflux,
     pub murphree: f64,
+    /// True when the distillate leaves the condenser as vapour.
+    pub partial_condenser: bool,
     pub trays: TraySettings,
     pub packing: PackingSettings,
     pub site: Site,
@@ -424,6 +427,21 @@ pub fn parse(text: &str) -> Result<Column> {
         reflux: parse_reflux(f.column.reflux.as_deref().unwrap_or("1.3x"))?,
         murphree,
         mix,
+        partial_condenser: match f
+            .column
+            .condenser
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            None | Some("total") => false,
+            Some("partial") => true,
+            Some(other) => {
+                return Err(Error::spec(format!(
+                    "a condenser is total or partial, not {other:?}"
+                )))
+            }
+        },
         trays: tray_settings(f.trays)?,
         packing: {
             let p = f.packing.unwrap_or_default();

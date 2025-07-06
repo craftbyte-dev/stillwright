@@ -95,8 +95,8 @@ pub fn markdown(col: &Column) -> Result<String> {
         None => efficiency::oconnell(col, &d)?.overall,
     };
     let h = efficiency::height(
-        d.stages,
-        d.feed_stage,
+        d.shell_stages(),
+        d.shell_feed_stage(),
         overall,
         spacing,
         Allowances::default(),
@@ -133,7 +133,7 @@ pub fn markdown(col: &Column) -> Result<String> {
     let pa = packing::size(&top, &p, col.packing.flood)?;
     let pb = packing::size(&bottom, &p, col.packing.flood)?;
     let pd = trays::standard_diameter(pa.diameter.max(pb.diameter));
-    let beds = packing::beds(&p, d.stages, d.feed_stage);
+    let beds = packing::beds(&p, d.shell_stages(), d.shell_feed_stage());
     let drop = packing::pressure_drop(&top, &p, pd) * beds.rectifying
         + packing::pressure_drop(&bottom, &p, pd) * beds.stripping;
     s += "## Packed alternative\n\n";

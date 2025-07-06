@@ -871,3 +871,25 @@ fn the_file_sets_tray_defaults_and_flags_override_them() {
     ]);
     assert!(text.contains("metal pall rings 50 mm"), "{text}");
 }
+
+#[test]
+fn mccabe_counts_a_partial_condenser() {
+    let args = [
+        "mccabe",
+        "benzene",
+        "toluene",
+        "--zf",
+        "0.5",
+        "--xd",
+        "0.95",
+        "--xb",
+        "0.05",
+        "--partial",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("with the reboiler and the partial condenser"),
+        "{text}"
+    );
+}

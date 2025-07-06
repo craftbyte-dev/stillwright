@@ -87,8 +87,14 @@ pub(super) fn mccabe_command(
         )
     } else {
         format!(
-            "stages {:.2} with the reboiler, feed on stage {} from the top\n",
-            d.stages, d.feed_stage
+            "stages {:.2} with the reboiler{}, feed on stage {} from the top\n",
+            d.stages,
+            if args.partial {
+                " and the partial condenser"
+            } else {
+                ""
+            },
+            d.feed_stage
         )
     };
     s += &format!(
@@ -100,7 +106,12 @@ pub(super) fn mccabe_command(
         tidy(d.l_strip),
         tidy(d.v_strip)
     );
-    let duty = energy::duties(
+    let balance = if args.partial {
+        energy::duties_partial
+    } else {
+        energy::duties
+    };
+    let duty = balance(
         &mix,
         &energy::Stream {
             flow: spec.feed,
@@ -283,6 +294,9 @@ pub(super) fn design_text(
     sys: units::System,
 ) -> String {
     let mut s = format!("{}: {}\n", col.name, d.method.describe());
+    if d.partial_condenser {
+        s += "partial condenser: the distillate leaves as vapour and the condenser is the first stage\n";
+    }
     s += &format!(
         "minimum reflux {:.3}, minimum stages {:.2}\n",
         d.reflux_min, d.nmin
@@ -357,7 +371,7 @@ pub(super) fn packing_command(
     let a = packing::size(&top, &p, flood)?;
     let b = packing::size(&bottom, &p, flood)?;
     let chosen = trays::standard_diameter(a.diameter.max(b.diameter));
-    let beds = packing::beds(&p, d.stages, d.feed_stage);
+    let beds = packing::beds(&p, d.shell_stages(), d.shell_feed_stage());
     let mut s = format!(
         "{}: {}, sized to {}% of flood\n",
         col.name,

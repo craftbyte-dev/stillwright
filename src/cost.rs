@@ -133,7 +133,13 @@ pub fn cost(col: &Column, d: &Summary, rates: &Rates) -> Result<Costing> {
         Some(e) => e,
         None => efficiency::oconnell(col, d)?.overall,
     };
-    let h = efficiency::height(d.stages, d.feed_stage, e, spacing, Allowances::default())?;
+    let h = efficiency::height(
+        d.shell_stages(),
+        d.shell_feed_stage(),
+        e,
+        spacing,
+        Allowances::default(),
+    )?;
     let shell = vessel(diameter, h.height, col.p, rates)?;
     let tray_area = PI * diameter * diameter / 4.0;
     let u = utilities::draw(&d.duties, rates.prices)?;

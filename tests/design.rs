@@ -89,3 +89,26 @@ fn reordering_a_mixture_carries_its_model() {
     close(g[2], gr[0], 1e-12);
     close(g[0], gr[1], 1e-12);
 }
+
+#[test]
+fn a_partial_condenser_moves_a_stage_out_of_the_shell() {
+    let text = std::fs::read_to_string("examples/benzene-toluene.toml")
+        .unwrap()
+        .replace(
+            "reflux = \"1.3x\"",
+            "reflux = \"1.3x\"\ncondenser = \"partial\"",
+        );
+    let partial = spec::parse(&text).unwrap();
+    assert!(partial.partial_condenser);
+    let d = design::run(&partial).unwrap();
+    close(d.shell_stages(), d.stages - 1.0, 1e-12);
+    assert_eq!(d.shell_feed_stage(), d.feed_stage - 1);
+    let total = design::run(&load("benzene-toluene")).unwrap();
+    assert!(d.duties.condenser < total.duties.condenser);
+    close(total.shell_stages(), total.stages, 1e-12);
+    let bad = text.replace("\"partial\"", "\"sideways\"");
+    assert!(spec::parse(&bad)
+        .unwrap_err()
+        .to_string()
+        .contains("total or partial"));
+}

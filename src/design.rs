@@ -51,6 +51,8 @@ pub struct Summary {
     pub duties: Duties,
     /// McCabe Thiele steps when the column is a binary, top first.
     pub steps: Vec<(f64, f64)>,
+    /// True when the condenser is partial and so the first equilibrium stage.
+    pub partial_condenser: bool,
 }
 
 impl Summary {
@@ -65,6 +67,18 @@ impl Summary {
     /// Whole equilibrium stages, the reboiler included.
     pub fn whole_stages(&self) -> usize {
         self.stages.ceil() as usize
+    }
+
+    /// Equilibrium stages inside the shell, the reboiler included: a partial condenser is a
+    /// stage of the design but stands outside the column.
+    pub fn shell_stages(&self) -> f64 {
+        self.stages - if self.partial_condenser { 1.0 } else { 0.0 }
+    }
+
+    /// The feed stage counted from the top of the shell.
+    pub fn shell_feed_stage(&self) -> usize {
+        let drop = usize::from(self.partial_condenser);
+        self.feed_stage.saturating_sub(drop).max(1)
     }
 }
 
@@ -108,9 +122,15 @@ pub fn run(col: &Column) -> Result<Summary> {
             b: r.split.b,
             duties: placeholder_duties(),
             steps: Vec::new(),
+            partial_condenser: col.partial_condenser,
         }
     };
-    s.duties = energy::duties(
+    let balance = if col.partial_condenser {
+        energy::duties_partial
+    } else {
+        energy::duties
+    };
+    s.duties = balance(
         &col.mix,
         &Stream { flow: total, z },
         q,
@@ -183,5 +203,6 @@ fn binary(col: &Column, q: f64) -> Result<Summary> {
         v_strip: m.v_strip,
         duties: placeholder_duties(),
         steps: m.steps,
+        partial_condenser: col.partial_condenser,
     })
 }

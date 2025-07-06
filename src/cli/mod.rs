@@ -553,6 +553,9 @@ struct McCabeArgs {
     /// Print every stage
     #[arg(long)]
     steps: bool,
+    /// Condense only the reflux: the distillate leaves as vapour
+    #[arg(long)]
+    partial: bool,
     /// Strip with live steam (the heavy component) instead of a reboiler
     #[arg(long, conflicts_with = "side_draw")]
     open_steam: bool,
@@ -1006,8 +1009,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             let oc = efficiency::oconnell(&col, &d)?;
             let e = efficiency.unwrap_or(oc.overall);
             let h = efficiency::height(
-                d.stages,
-                d.feed_stage,
+                d.shell_stages(),
+                d.shell_feed_stage(),
                 e,
                 ts,
                 efficiency::Allowances::default(),

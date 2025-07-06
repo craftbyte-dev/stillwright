@@ -46,6 +46,55 @@ pub struct Duties {
     pub t_reboiler: f64,
 }
 
+/// Duties of a column with a partial condenser at `p` kPa: the distillate leaves as vapour at
+/// its dew point and only the reflux is condensed, in equilibrium with it.
+pub fn duties_partial(
+    mix: &Mixture,
+    feed: &Stream,
+    q: f64,
+    distillate: &Stream,
+    bottoms: &Stream,
+    reflux: f64,
+    p: f64,
+) -> Result<Duties> {
+    if reflux < 0.0 || !reflux.is_finite() {
+        return Err(Error::spec(
+            "the reflux ratio must be a non negative number",
+        ));
+    }
+    let drum = mix.dew_t(&distillate.z, p)?;
+    let l = reflux * distillate.flow;
+    let v = l + distillate.flow;
+    // the top tray's vapour carries both the reflux liquid and the vapour product
+    let y1: Vec<f64> = drum
+        .x
+        .iter()
+        .zip(&distillate.z)
+        .map(|(x, y)| (l * x + distillate.flow * y) / v)
+        .collect();
+    let top = mix.dew_t(&y1, p)?;
+    let h_in = thermo::vapour(mix, &y1, top.t);
+    let h_d = thermo::vapour(mix, &distillate.z, drum.t);
+    let h_reflux = thermo::liquid(mix, &drum.x, drum.t);
+    let condenser = (v * h_in - distillate.flow * h_d - l * h_reflux) / 3600.0;
+    let bottom = mix.bubble_t(&bottoms.z, p)?;
+    let h_b = thermo::liquid(mix, &bottoms.z, bottom.t);
+    let feed_bubble = mix.bubble_t(&feed.z, p)?;
+    let feed_dew = mix.dew_t(&feed.z, p)?;
+    let h_l = thermo::liquid(mix, &feed.z, feed_bubble.t);
+    let h_v = thermo::vapour(mix, &feed.z, feed_dew.t);
+    let h_f = h_v - q * (h_v - h_l);
+    let reboiler =
+        condenser + (distillate.flow * h_d + bottoms.flow * h_b - feed.flow * h_f) / 3600.0;
+    Ok(Duties {
+        condenser,
+        reboiler,
+        t_condenser_in: top.t,
+        t_condenser_out: drum.t,
+        t_reboiler: bottom.t,
+    })
+}
+
 /// Duties of a column with a total condenser at `p` kPa.
 pub fn duties(
     mix: &Mixture,
