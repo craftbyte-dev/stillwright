@@ -28,6 +28,7 @@ use crate::pressure;
 use crate::report;
 use crate::residue;
 use crate::rigorous;
+use crate::sequence;
 use crate::shortcut;
 use crate::spec;
 pub use crate::spec::{parse_reflux, Reflux};
@@ -375,6 +376,16 @@ enum Command {
     Check {
         /// The column description, a TOML file
         file: std::path::PathBuf,
+    },
+    /// Rank the sequences of sharp splits that take a feed apart, as in:
+    /// sequence pentane=20 hexane=30 heptane=30 octane=20
+    Sequence {
+        /// Components and their feed flows in kmol/h, as name=flow
+        #[arg(required = true)]
+        feed: Vec<String>,
+        /// How many sequences to print, cheapest first
+        #[arg(long, default_value_t = 5)]
+        top: usize,
     },
     /// Read a column description and summarise it
     Info {
@@ -1332,6 +1343,37 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                 .iter()
                 .any(|f| f.severity == check::Severity::Warning);
             Ok(if warned { 3 } else { 0 })
+        }
+        Command::Sequence { feed, top } => {
+            let (comps, flows) = parse_amounts(&feed)?;
+            let ranked = sequence::rank(&comps, &flows)?;
+            let name = |i: &usize| comps[*i].name.as_str();
+            let mut s = format!(
+                "{} ways to separate {}; vapour at {}x the minimum reflux\n",
+                ranked.len(),
+                plural(comps.len(), "component"),
+                1.3
+            );
+            for (n, seq) in ranked.iter().take(top).enumerate() {
+                s += &format!(
+                    "{}. {} kmol/h of vapour in all\n",
+                    n + 1,
+                    tidy(seq.vapour.round())
+                );
+                for c in &seq.cuts {
+                    let a: Vec<&str> = c.overhead.iter().map(name).collect();
+                    let b: Vec<&str> = c.bottoms.iter().map(name).collect();
+                    s += &format!(
+                        "   {} | {} at {} kPa: {} kmol/h\n",
+                        a.join(" "),
+                        b.join(" "),
+                        tidy((c.pressure * 10.0).round() / 10.0),
+                        tidy(c.vapour.round())
+                    );
+                }
+            }
+            write_out(out, &s)?;
+            Ok(0)
         }
         Command::Info { file } => {
             let col = spec::load(&file)?;

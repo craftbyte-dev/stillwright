@@ -26,6 +26,7 @@ pub mod props;
 pub mod report;
 pub mod residue;
 pub mod rigorous;
+pub mod sequence;
 pub mod shortcut;
 pub mod spec;
 pub mod svg;

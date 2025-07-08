@@ -893,3 +893,27 @@ fn mccabe_counts_a_partial_condenser() {
         "{text}"
     );
 }
+
+#[test]
+fn sequence_ranks_the_ways_to_split_a_feed() {
+    let args = [
+        "sequence",
+        "pentane=20",
+        "hexane=30",
+        "heptane=30",
+        "octane=20",
+        "--top",
+        "2",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.starts_with("5 ways to separate 4 components"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1. ") && text.contains("2. ") && !text.contains("3. "),
+        "{text}"
+    );
+    assert_eq!(text.matches(" | ").count(), 6, "{text}");
+}
