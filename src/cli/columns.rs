@@ -437,16 +437,13 @@ pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Resu
         Some(text) => units::molar_flow(text)?,
         None => d.distillate(),
     };
+    let base =
+        rigorous::Setup::from_design(&col, &d, units::pressure_difference(&args.stage_drop)?);
     let setup = rigorous::Setup {
-        stages: args.stages.unwrap_or(d.whole_stages() + 1),
-        feed_stage: args.feed_stage.unwrap_or(d.feed_stage + 1),
-        feed: col.total_feed(),
-        z: col.z(),
-        q: d.q,
+        stages: args.stages.unwrap_or(base.stages),
+        feed_stage: args.feed_stage.unwrap_or(base.feed_stage),
         distillate,
-        reflux: args.reflux.unwrap_or(d.reflux),
-        p_top: col.p,
-        p_drop: units::pressure_difference(&args.stage_drop)?,
+        reflux: args.reflux.unwrap_or(base.reflux),
         murphree: args.murphree,
         side: match (args.side_stage, &args.side_flow) {
             (Some(stage), Some(flow)) => Some(rigorous::SideDraw {
@@ -455,6 +452,7 @@ pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Resu
             }),
             _ => None,
         },
+        ..base
     };
     let targets = rigorous::Targets {
         light: col.keys.light,

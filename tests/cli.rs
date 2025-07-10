@@ -917,3 +917,17 @@ fn sequence_ranks_the_ways_to_split_a_feed() {
     );
     assert_eq!(text.matches(" | ").count(), 6, "{text}");
 }
+
+#[test]
+fn control_recommends_a_tray() {
+    let (code, text) = run(&["control", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("most sensitive"), "{text}");
+    assert!(
+        text.lines()
+            .last()
+            .unwrap()
+            .starts_with("control on stage "),
+        "{text}"
+    );
+}

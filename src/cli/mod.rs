@@ -13,6 +13,7 @@ use crate::azeotrope;
 use crate::batch;
 use crate::check;
 use crate::component::{self, Component};
+use crate::control;
 use crate::cost;
 use crate::design;
 use crate::efficiency;
@@ -376,6 +377,14 @@ enum Command {
     Check {
         /// The column description, a TOML file
         file: std::path::PathBuf,
+    },
+    /// Pick a tray to control the temperature on, by slope and by sensitivity
+    Control {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Share of the feed the distillate is nudged by
+        #[arg(long, default_value_t = 0.005)]
+        nudge: f64,
     },
     /// Rank the sequences of sharp splits that take a feed apart, as in:
     /// sequence pentane=20 hexane=30 heptane=30 octane=20
@@ -1343,6 +1352,47 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                 .iter()
                 .any(|f| f.severity == check::Severity::Warning);
             Ok(if warned { 3 } else { 0 })
+        }
+        Command::Control { file, nudge } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            let setup = rigorous::Setup::from_design(&col, &d, 0.7);
+            let c = control::choose(&col.mix, &setup, nudge)?;
+            let mut s = format!(
+                "{}: stage temperatures and their answer to {}% of the feed moved overhead\n{:>5} {:>10} {:>9} {:>11}\n",
+                col.name,
+                tidy(nudge * 100.0),
+                "stage",
+                "T",
+                "slope K",
+                "gain K/%"
+            );
+            for st in &c.stages {
+                let mark = match (st.stage == c.by_slope, st.stage == c.by_gain) {
+                    (true, true) => "  steepest and most sensitive",
+                    (true, false) => "  steepest",
+                    (false, true) => "  most sensitive",
+                    _ => "",
+                };
+                s += &format!(
+                    "{:>5} {:>10} {:>9.2} {:>11.2}{mark}\n",
+                    st.stage,
+                    sys.temperature(st.t, 2),
+                    st.slope,
+                    st.gain
+                );
+            }
+            s += &format!(
+                "control on stage {}{}\n",
+                c.by_gain,
+                if c.by_gain == c.by_slope {
+                    ", which both tests agree on".to_string()
+                } else {
+                    format!("; the slope alone would say {}", c.by_slope)
+                }
+            );
+            write_out(out, &s)?;
+            Ok(0)
         }
         Command::Sequence { feed, top } => {
             let (comps, flows) = parse_amounts(&feed)?;

@@ -497,3 +497,28 @@ pub fn meet(mix: &Mixture, start: &Setup, t: &Targets) -> Result<(Setup, Profile
         start.stages
     )))
 }
+
+impl Setup {
+    /// The column a design describes: its stages plus a total condenser, its feed stage
+    /// moved down one for the condenser, its distillate and reflux, ideal stages and no side
+    /// stream, with `p_drop` kPa lost per stage.
+    pub fn from_design(
+        col: &crate::spec::Column,
+        d: &crate::design::Summary,
+        p_drop: f64,
+    ) -> Setup {
+        Setup {
+            stages: d.whole_stages() + 1,
+            feed_stage: d.feed_stage + 1,
+            feed: col.total_feed(),
+            z: col.z(),
+            q: d.q,
+            distillate: d.distillate(),
+            reflux: d.reflux,
+            p_top: col.p,
+            p_drop,
+            murphree: 1.0,
+            side: None,
+        }
+    }
+}
