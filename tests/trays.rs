@@ -234,3 +234,34 @@ fn the_chosen_open_area_stops_weeping_with_the_least_margin() {
     thin.vapour = 20.0;
     assert_eq!(trays::open_area_for(&t, &[&thin], 0.5), None);
 }
+
+#[test]
+fn every_tray_of_a_simulated_column_is_rated() {
+    use stillwright::rigorous::{self, Setup};
+    let col = spec::load(std::path::Path::new("examples/benzene-toluene.toml")).unwrap();
+    let d = design::run(&col).unwrap();
+    let setup = Setup::from_design(&col, &d, 0.7);
+    let p = rigorous::simulate_energy(&col.mix, &setup).unwrap();
+    let loads = trays::stage_loads(&col.mix, &p);
+    assert_eq!(loads.len(), setup.stages - 2);
+    assert_eq!(loads[0].0, 2);
+    let (top, bottom) = trays::loads(&col, &d).unwrap();
+    let a = trays::size(&top, 0.6, 0.8, 1.0).unwrap();
+    let b = trays::size(&bottom, 0.6, 0.8, 1.0).unwrap();
+    let t = Layout::standard(
+        trays::standard_diameter(a.diameter.max(b.diameter)),
+        0.6,
+        0.1,
+    );
+    let (rated, worst) = trays::rate(&t, &loads, 0.7, 1.0);
+    assert_eq!(rated.len(), loads.len());
+    let worst = worst.unwrap();
+    let most = rated.iter().map(|(_, h)| h.flood).fold(0.0, f64::max);
+    assert_eq!(
+        rated.iter().find(|(s, _)| *s == worst).unwrap().1.flood,
+        most
+    );
+    // the toluene rich trays below the feed carry the heaviest loads
+    assert!(worst > setup.feed_stage, "{worst}");
+    assert!(most < 0.9, "{most}");
+}

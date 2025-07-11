@@ -440,6 +440,9 @@ struct RigorousArgs {
     /// Murphree vapour efficiency of the trays
     #[arg(long, default_value_t = 1.0)]
     murphree: f64,
+    /// Rate every tray against the tower the design sizes
+    #[arg(long)]
+    rate: bool,
     /// Draw a saturated liquid side stream from this stage
     #[arg(long, requires = "side_flow")]
     side_stage: Option<usize>,

@@ -412,3 +412,41 @@ pub fn open_area_for(layout: &Layout, loads: &[&Load], turndown: f64) -> Option<
     let stepped = (limit * 200.0 + 1e-9).floor() / 200.0;
     (stepped >= 0.04).then_some(stepped.min(0.15))
 }
+
+/// The loads on every tray of a simulated column, condenser and reboiler left out: the vapour
+/// leaving each tray and the liquid leaving it, at that tray's temperature and pressure.
+pub fn stage_loads(mix: &crate::vle::Mixture, p: &crate::rigorous::Profile) -> Vec<(usize, Load)> {
+    let n = p.t.len();
+    (1..n.saturating_sub(1))
+        .map(|j| {
+            let props = props::phases(mix, &p.x[j], &p.y[j], p.t[j], p.p[j]);
+            (
+                j + 1,
+                Load {
+                    vapour: p.v[j],
+                    liquid: p.l[j],
+                    props,
+                },
+            )
+        })
+        .collect()
+}
+
+/// The hydraulics of every tray of a simulated column in one layout, with the tray that runs
+/// closest to flood.
+pub fn rate(
+    layout: &Layout,
+    loads: &[(usize, Load)],
+    turndown: f64,
+    system_factor: f64,
+) -> (Vec<(usize, Hydraulics)>, Option<usize>) {
+    let rated: Vec<(usize, Hydraulics)> = loads
+        .iter()
+        .map(|(s, l)| (*s, hydraulics(layout, l, turndown, system_factor)))
+        .collect();
+    let worst = rated
+        .iter()
+        .max_by(|a, b| a.1.flood.total_cmp(&b.1.flood))
+        .map(|(s, _)| *s);
+    (rated, worst)
+}

@@ -546,6 +546,9 @@ pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Resu
         tidy(p.condenser),
         tidy(p.reboiler)
     );
+    if args.rate {
+        s += &rate_lines(&col, &d, &p)?;
+    }
     if let Some(path) = &args.csv {
         save(path, &crate::table::profile(&names, &p).text())?;
         s += &format!("stage table written to {}\n", path.display());
@@ -563,4 +566,56 @@ pub(super) fn rigorous_command(args: &RigorousArgs, out: &mut dyn Write) -> Resu
 /// A component name cut to fit a narrow column.
 pub(super) fn short(name: &str) -> String {
     name.chars().take(9).collect()
+}
+
+/// Every tray of a simulated column rated against the tower its design sizes.
+fn rate_lines(col: &spec::Column, d: &design::Summary, p: &rigorous::Profile) -> Result<String> {
+    let ts = &col.trays;
+    let (top, bottom) = trays::loads(col, d)?;
+    let a = trays::size(&top, ts.spacing, ts.flood, ts.system_factor)?;
+    let b = trays::size(&bottom, ts.spacing, ts.flood, ts.system_factor)?;
+    let diameter = trays::standard_diameter(a.diameter.max(b.diameter));
+    let mut layout = trays::Layout::standard(
+        diameter,
+        ts.spacing,
+        a.downcomer_fraction.max(b.downcomer_fraction),
+    );
+    layout.weir_height = ts.weir;
+    layout.hole_diameter = ts.hole;
+    let loads = trays::stage_loads(&col.mix, p);
+    let all: Vec<&trays::Load> = loads.iter().map(|(_, l)| l).collect();
+    layout.hole_fraction = ts
+        .open
+        .or_else(|| trays::open_area_for(&layout, &all, ts.turndown))
+        .unwrap_or(0.04);
+    let (rated, worst) = trays::rate(&layout, &loads, ts.turndown, ts.system_factor);
+    let mut s = format!(
+        "trays rated in a {} m tower: {:>6} {:>8} {:>10}\n",
+        tidy(diameter),
+        "flood",
+        "dP Pa",
+        "backup mm"
+    );
+    for (stage, h) in &rated {
+        let flag = if Some(*stage) == worst {
+            "  nearest flood"
+        } else {
+            ""
+        };
+        s += &format!(
+            "{:>26} {:>5.0}% {:>8.0} {:>10.0}{flag}\n",
+            format!("stage {stage}"),
+            h.flood * 100.0,
+            h.pressure_drop,
+            h.backup * 1000.0
+        );
+    }
+    let problems: usize = rated.iter().map(|(_, h)| h.problems().len()).sum();
+    if problems > 0 {
+        s += &format!(
+            "check: {} on the rated trays\n",
+            plural(problems, "hydraulic problem")
+        );
+    }
+    Ok(s)
 }

@@ -931,3 +931,11 @@ fn control_recommends_a_tray() {
         "{text}"
     );
 }
+
+#[test]
+fn rigorous_rates_every_tray() {
+    let (code, text) = run(&["rigorous", "examples/benzene-toluene.toml", "--rate"]);
+    assert!(code == 0 || code == 3, "{text}");
+    assert!(text.contains("trays rated in a 1.9 m tower"), "{text}");
+    assert_eq!(text.matches("nearest flood").count(), 1, "{text}");
+}
