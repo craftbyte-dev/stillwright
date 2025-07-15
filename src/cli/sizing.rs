@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn trays_command(
     args: &TraysArgs,
-    _sys: units::System,
+    sys: units::System,
     out: &mut dyn Write,
 ) -> Result<u8> {
     let TraysArgs {
@@ -108,16 +108,18 @@ pub(super) fn trays_command(
     s += &match efficiency {
         Some(_) => format!("overall efficiency {} as given", tidy(e)),
         None => format!(
-            "O'Connell efficiency {:.2} (alpha {:.2}, viscosity {:.3} mPa s at {:.1} C)",
+            "O'Connell efficiency {:.2} (alpha {:.2}, viscosity {:.3} mPa s at {})",
             e,
             oc.alpha,
             oc.viscosity,
-            oc.t_mean - units::ZERO_CELSIUS
+            sys.temperature(oc.t_mean, 1)
         ),
     };
     s += &format!(
-        ": {} real trays, feed on tray {}, {:.1} m tangent to tangent\n",
-        h.trays, h.feed_tray, h.height
+        ": {} real trays, feed on tray {}, {} tangent to tangent\n",
+        h.trays,
+        h.feed_tray,
+        sys.length(h.height)
     );
     for p in &problems {
         s += &format!("check: {p}\n");
@@ -128,7 +130,7 @@ pub(super) fn trays_command(
 
 pub(super) fn pressure_command(
     args: &PressureArgs,
-    _sys: units::System,
+    sys: units::System,
     out: &mut dyn Write,
 ) -> Result<u8> {
     let PressureArgs {
@@ -152,22 +154,21 @@ pub(super) fn pressure_command(
     let xd = crate::numeric::normalise(&d.d)?;
     let xb = crate::numeric::normalise(&d.b)?;
     let ch = pressure::choose(&col.mix, &xd, &xb, n, basis)?;
-    let c = |t: f64| t - units::ZERO_CELSIUS;
     let mut s = format!(
-        "{}: distillate condenses at {:.1} C under {} kPa\n",
+        "{}: distillate condenses at {} under {}\n",
         col.name,
-        c(basis.coolant + basis.approach),
-        tidy(ch.condensing)
+        sys.temperature(basis.coolant + basis.approach, 1),
+        sys.pressure(ch.condensing)
     );
     s += &format!(
-        "{}, reflux drum {} kPa, top {} kPa, reboiler {} kPa over {} trays\n",
+        "{}, reflux drum {}, top {}, reboiler {} over {} trays\n",
         ch.condenser.describe(),
-        tidy(ch.reflux_drum),
-        tidy(ch.top),
-        tidy(ch.bottom),
+        sys.pressure(ch.reflux_drum),
+        sys.pressure(ch.top),
+        sys.pressure(ch.bottom),
         n
     );
-    s += &format!("bottoms boil at {:.1} C", c(ch.t_bottom));
+    s += &format!("bottoms boil at {}", sys.temperature(ch.t_bottom, 1));
     s += if ch.held_down {
         ", held down to the bottoms limit\n"
     } else {

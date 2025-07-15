@@ -688,8 +688,8 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             write_out(out, &format!("{} {}\n", tidy(value), unit))?;
             Ok(0)
         }
-        Command::Bubble(args) => equilibrium::point(&args, true, out),
-        Command::Dew(args) => equilibrium::point(&args, false, out),
+        Command::Bubble(args) => equilibrium::point(&args, true, sys, out),
+        Command::Dew(args) => equilibrium::point(&args, false, sys, out),
         Command::Vle(args) => equilibrium::vle_command(&args, sys, out),
         Command::Azeotrope(args) => equilibrium::azeotrope_command(&args, sys, out),
         Command::Flash(args) => equilibrium::flash_command(&args, sys, out),

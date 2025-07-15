@@ -72,7 +72,12 @@ pub(super) fn component_card(c: &Component) -> String {
     s
 }
 
-pub(super) fn point(args: &PointArgs, bubble: bool, out: &mut dyn Write) -> Result<u8> {
+pub(super) fn point(
+    args: &PointArgs,
+    bubble: bool,
+    sys: units::System,
+    out: &mut dyn Write,
+) -> Result<u8> {
     let (comps, z) = parse_mixture(&args.mixture)?;
     let mix = mixture(comps, args.ideal);
     let e = match (&args.pressure, &args.temperature, bubble) {
@@ -82,10 +87,10 @@ pub(super) fn point(args: &PointArgs, bubble: bool, out: &mut dyn Write) -> Resu
         (p, None, false) => mix.dew_t(&z, units::pressure(p.as_deref().unwrap_or("1 atm"))?)?,
     };
     let mut s = format!(
-        "{} point {:.2} C at {} kPa\n{:<15} {:>8} {:>8} {:>8}\n",
+        "{} point {} at {}\n{:<15} {:>8} {:>8} {:>8}\n",
         if bubble { "bubble" } else { "dew" },
-        e.t - units::ZERO_CELSIUS,
-        tidy(e.p),
+        sys.temperature(e.t, 2),
+        sys.pressure(e.p),
         "component",
         "x",
         "y",
@@ -229,7 +234,7 @@ pub(super) fn vle_command(args: &VleArgs, _sys: units::System, out: &mut dyn Wri
 
 pub(super) fn azeotrope_command(
     args: &AzeotropeArgs,
-    _sys: units::System,
+    sys: units::System,
     out: &mut dyn Write,
 ) -> Result<u8> {
     let AzeotropeArgs {
@@ -245,20 +250,23 @@ pub(super) fn azeotrope_command(
         let found = azeotrope::find(&mix, p)?;
         if found.is_empty() {
             let (alpha, x) = azeotrope::tightest(&mix, p)?;
-            s +=
-                &format!(
-                "{} kPa: no azeotrope; the volatility is tightest at {alpha:.3} near x {x:.3}{}\n",
-                tidy(p),
-                if azeotrope::is_pinched(alpha) { ", a pinch" } else { "" }
+            s += &format!(
+                "{}: no azeotrope; the volatility is tightest at {alpha:.3} near x {x:.3}{}\n",
+                sys.pressure(p),
+                if azeotrope::is_pinched(alpha) {
+                    ", a pinch"
+                } else {
+                    ""
+                }
             );
         }
         for z in found {
             s += &format!(
-                "{} kPa: {} azeotrope at {:.4} {a}, {:.2} C\n",
-                tidy(p),
+                "{}: {} azeotrope at {:.4} {a}, {}\n",
+                sys.pressure(p),
                 z.kind.describe(),
                 z.x,
-                z.t - units::ZERO_CELSIUS
+                sys.temperature(z.t, 2)
             );
         }
     }
@@ -268,7 +276,7 @@ pub(super) fn azeotrope_command(
 
 pub(super) fn flash_command(
     args: &FlashArgs,
-    _sys: units::System,
+    sys: units::System,
     out: &mut dyn Write,
 ) -> Result<u8> {
     let FlashArgs {
@@ -293,10 +301,10 @@ pub(super) fn flash_command(
         (None, None) => unreachable!("clap requires one of them"),
     };
     let mut s = format!(
-        "{} at {:.2} C and {} kPa, vapour fraction {:.4}\n{:<15} {:>8} {:>8} {:>8}\n",
+        "{} at {} and {}, vapour fraction {:.4}\n{:<15} {:>8} {:>8} {:>8}\n",
         f.phase.describe(),
-        f.t - units::ZERO_CELSIUS,
-        tidy(f.p),
+        sys.temperature(f.t, 2),
+        sys.pressure(f.p),
         f.vapour_fraction,
         "component",
         "feed",
@@ -313,11 +321,7 @@ pub(super) fn flash_command(
     Ok(0)
 }
 
-pub(super) fn feed_command(
-    args: &FeedArgs,
-    _sys: units::System,
-    out: &mut dyn Write,
-) -> Result<u8> {
+pub(super) fn feed_command(args: &FeedArgs, sys: units::System, out: &mut dyn Write) -> Result<u8> {
     let FeedArgs {
         feed,
         pressure,
@@ -334,12 +338,11 @@ pub(super) fn feed_command(
         None => thermo::FeedState::Q(1.0),
     };
     let q = thermo::q_value(&mix, &z, p, state)?;
-    let c = |t: f64| t - units::ZERO_CELSIUS;
     let s = format!(
-        "bubble point {:.2} C, dew point {:.2} C at {} kPa\nq {:.4} ({})\n",
-        c(bubble.t),
-        c(dew.t),
-        tidy(p),
+        "bubble point {}, dew point {} at {}\nq {:.4} ({})\n",
+        sys.temperature(bubble.t, 2),
+        sys.temperature(dew.t, 2),
+        sys.pressure(p),
         q,
         describe_q(q)
     );
@@ -347,7 +350,7 @@ pub(super) fn feed_command(
     Ok(0)
 }
 
-pub(super) fn fit_command(args: &FitArgs, _sys: units::System, out: &mut dyn Write) -> Result<u8> {
+pub(super) fn fit_command(args: &FitArgs, sys: units::System, out: &mut dyn Write) -> Result<u8> {
     let FitArgs {
         first,
         second,
@@ -402,10 +405,10 @@ pub(super) fn fit_command(args: &FitArgs, _sys: units::System, out: &mut dyn Wri
     }
     for z in azeotrope::find(&mix, p)? {
         s += &format!(
-            "{} azeotrope at {:.4}, {:.2} C\n",
+            "{} azeotrope at {:.4}, {}\n",
             z.kind.describe(),
             z.x,
-            z.t - units::ZERO_CELSIUS
+            sys.temperature(z.t, 2)
         );
     }
     write_out(out, &s)?;

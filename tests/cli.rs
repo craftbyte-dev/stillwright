@@ -939,3 +939,36 @@ fn rigorous_rates_every_tray() {
     assert!(text.contains("trays rated in a 1.9 m tower"), "{text}");
     assert_eq!(text.matches("nearest flood").count(), 1, "{text}");
 }
+
+#[test]
+fn equilibrium_and_sizing_commands_follow_the_us_flag() {
+    let (_, text) = run(&[
+        "--us",
+        "flash",
+        "pentane=0.3",
+        "hexane=0.4",
+        "heptane=0.3",
+        "-t",
+        "72 C",
+    ]);
+    assert!(
+        text.starts_with("two phase at 161.60 F and 14.7 psia"),
+        "{text}"
+    );
+    let (_, text) = run(&["--us", "feed", "benzene=0.4", "toluene=0.6"]);
+    assert!(
+        text.contains(" F, dew point ") && text.contains("psia"),
+        "{text}"
+    );
+    let (_, text) = run(&["--us", "azeotrope", "ethanol", "water"]);
+    assert!(
+        text.contains("14.7 psia: minimum boiling azeotrope"),
+        "{text}"
+    );
+    let (_, text) = run(&["--us", "bubble", "benzene=0.5", "toluene=0.5"]);
+    assert!(text.starts_with("bubble point 19"), "{text}");
+    let (_, text) = run(&["--us", "pressure", "examples/benzene-toluene.toml"]);
+    assert!(text.contains("reflux drum 29.3 psia"), "{text}");
+    let (_, text) = run(&["--us", "trays", "examples/benzene-toluene.toml"]);
+    assert!(text.contains(" ft tangent to tangent"), "{text}");
+}
