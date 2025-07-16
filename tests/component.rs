@@ -120,3 +120,46 @@ fn the_library_is_sorted_by_boiling_point_and_has_sane_properties() {
     }
     assert_eq!(all[0].name, "propane");
 }
+
+#[test]
+fn water_above_its_boiling_point_follows_the_steam_tables() {
+    let w = component::find("water").unwrap();
+    // 476.2 kPa at 150 C and 1554.9 kPa at 200 C
+    close(w.psat(423.15), 476.2, 0.01);
+    close(w.psat(473.15), 1554.9, 0.015);
+    for p in [80.0, 101.325, 105.0, 120.0, 500.0, 1500.0] {
+        close(w.psat(w.tsat(p)), p, 1e-8);
+    }
+    assert!(w.covers(473.15));
+    assert_eq!(w.fitted_to(), 374.0);
+}
+
+#[test]
+fn the_two_water_fits_join_without_a_step() {
+    let w = component::find("water").unwrap();
+    let mut last = w.psat(360.0).ln();
+    let mut last_slope = f64::NAN;
+    for i in 1..=80 {
+        let t = 360.0 + 0.5 * i as f64;
+        let now = w.psat(t).ln();
+        let slope = (now - last) / 0.5;
+        assert!(slope > 0.0);
+        if last_slope.is_finite() {
+            // the slope of ln P drifts slowly, never jumps
+            assert!(
+                (slope - last_slope).abs() < 2e-3,
+                "{t}: {slope} {last_slope}"
+            );
+        }
+        last = now;
+        last_slope = slope;
+    }
+}
+
+#[test]
+fn a_component_with_one_fit_reports_that_fit() {
+    let b = component::find("benzene").unwrap();
+    assert!(b.antoine_high.is_none());
+    assert_eq!(b.fitted_to(), b.antoine.t_max);
+    assert!(!b.covers(500.0));
+}

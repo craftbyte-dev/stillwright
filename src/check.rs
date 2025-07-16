@@ -162,14 +162,15 @@ fn review_design(col: &Column, d: &Summary, out: &mut Vec<Finding>) -> Result<()
     }
     for (i, c) in col.mix.components.iter().enumerate() {
         let present = d.d[i] + d.b[i] > 1e-3 * col.total_feed();
-        let covered =
-            c.antoine.covers(d.duties.t_condenser_out) || c.antoine.covers(d.duties.t_reboiler);
+        let covered = c.covers(d.duties.t_condenser_out) || c.covers(d.duties.t_reboiler);
         if present && !covered {
             note(
                 out,
                 format!(
                     "{} is outside its vapour pressure fit ({} to {} C) throughout the column",
-                    c.name, c.antoine.t_min, c.antoine.t_max
+                    c.name,
+                    c.antoine.t_min,
+                    c.fitted_to()
                 ),
             );
         }

@@ -45,6 +45,16 @@ pub(super) fn component_card(c: &Component) -> String {
                 tidy(c.pc / 100.0)
             ),
         ),
+        (
+            "second fit",
+            match c.antoine_high {
+                Some(h) => format!(
+                    "A {} B {} C {}, fitted {} to {} C",
+                    h.a, h.b, h.c, h.t_min, h.t_max
+                ),
+                None => "none".to_string(),
+            },
+        ),
         ("acentric factor", tidy(c.omega)),
         (
             "heat of vaporisation",

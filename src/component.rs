@@ -55,6 +55,8 @@ pub struct Component {
     /// kg/kmol
     pub molar_mass: f64,
     pub antoine: Antoine,
+    /// A second fit for the range above the first one's, where the library has one.
+    pub antoine_high: Option<Antoine>,
     /// Critical temperature, K.
     pub tc: f64,
     /// Critical pressure, kPa.
@@ -78,12 +80,58 @@ pub struct Component {
 impl Component {
     /// Vapour pressure in kPa at `t` kelvin.
     pub fn psat(&self, t: f64) -> f64 {
-        self.antoine.pressure(t)
+        match self.antoine_high {
+            None => self.antoine.pressure(t),
+            Some(high) => {
+                // blend the logarithms over ten kelvin about the join so the curve and its
+                // slope stay smooth for the root finders
+                let join = self.antoine.t_max + ZERO_CELSIUS;
+                let w = ((t - (join - 5.0)) / 10.0).clamp(0.0, 1.0);
+                if w == 0.0 {
+                    self.antoine.pressure(t)
+                } else if w == 1.0 {
+                    high.pressure(t)
+                } else {
+                    ((1.0 - w) * self.antoine.pressure(t).ln() + w * high.pressure(t).ln()).exp()
+                }
+            }
+        }
     }
 
     /// Saturation temperature in kelvin at `p` kPa.
     pub fn tsat(&self, p: f64) -> f64 {
-        self.antoine.temperature(p)
+        let low = self.antoine.temperature(p);
+        match self.antoine_high {
+            None => low,
+            Some(high) => {
+                let join = self.antoine.t_max + ZERO_CELSIUS;
+                if low <= join - 5.0 {
+                    return low;
+                }
+                let guess = high.temperature(p);
+                if guess >= join + 5.0 {
+                    return guess;
+                }
+                crate::numeric::brent(
+                    "saturation temperature",
+                    |t| self.psat(t).ln() - p.ln(),
+                    join - 10.0,
+                    join + 10.0,
+                    1e-10,
+                )
+                .unwrap_or(guess)
+            }
+        }
+    }
+
+    /// True when a temperature in kelvin lies inside either vapour pressure fit.
+    pub fn covers(&self, t: f64) -> bool {
+        self.antoine.covers(t) || self.antoine_high.is_some_and(|h| h.covers(t))
+    }
+
+    /// The highest temperature any vapour pressure fit reaches, Celsius.
+    pub fn fitted_to(&self) -> f64 {
+        self.antoine_high.map_or(self.antoine.t_max, |h| h.t_max)
     }
 
     /// Normal boiling point in kelvin.
@@ -170,8 +218,21 @@ const TABLE: &[Row] = &[
         [7.14016, 1574.51, 224.09, 30.0, 145.0], [636.0, 38.4, 0.297], 38.7, [182.0, 122.1], [906.0, 0.695, 32.0]),
 ];
 
+/// Second Antoine fits, for the components that have one, above the range of the first.
+#[rustfmt::skip]
+const HIGH_RANGE: &[(&str, [f64; 5])] = &[
+    ("water", [8.14019, 1810.94, 244.485, 100.0, 374.0]),
+];
+
 fn from_row(row: &Row) -> Component {
     let (name, formula, _, mw, a, crit, hvap, cp, liq) = *row;
+    let antoine_high = HIGH_RANGE.iter().find(|h| h.0 == name).map(|h| Antoine {
+        a: h.1[0],
+        b: h.1[1],
+        c: h.1[2],
+        t_min: h.1[3],
+        t_max: h.1[4],
+    });
     Component {
         name: name.to_string(),
         formula: formula.to_string(),
@@ -183,6 +244,7 @@ fn from_row(row: &Row) -> Component {
             t_min: a[3],
             t_max: a[4],
         },
+        antoine_high,
         tc: crit[0],
         pc: crit[1] * 100.0,
         omega: crit[2],
