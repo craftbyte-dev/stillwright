@@ -972,3 +972,20 @@ fn equilibrium_and_sizing_commands_follow_the_us_flag() {
     let (_, text) = run(&["--us", "trays", "examples/benzene-toluene.toml"]);
     assert!(text.contains(" ft tangent to tangent"), "{text}");
 }
+
+#[test]
+fn trays_draws_the_operating_envelope() {
+    let dir = std::env::temp_dir().join(format!("stillwright-env-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("envelope.svg");
+    let (code, text) = run(&[
+        "trays",
+        "examples/benzene-toluene.toml",
+        "--svg",
+        path.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("envelope written to"), "{text}");
+    assert!(std::fs::read_to_string(&path).unwrap().contains("flooding"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

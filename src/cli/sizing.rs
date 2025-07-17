@@ -17,6 +17,7 @@ pub(super) fn trays_command(
         hole,
         open,
         efficiency,
+        svg: drawing,
     } = args.clone();
     let col = spec::load(&file)?;
     let d = design::run(&col)?;
@@ -121,6 +122,12 @@ pub(super) fn trays_command(
         h.feed_tray,
         sys.length(h.height)
     );
+    if let Some(path) = &drawing {
+        let e = trays::envelope(&layout, &bottom, system_factor);
+        let title = format!("{}: bottom tray", col.name);
+        save(path, &svg::envelope(&e, &title))?;
+        s += &format!("envelope written to {}\n", path.display());
+    }
     for p in &problems {
         s += &format!("check: {p}\n");
     }

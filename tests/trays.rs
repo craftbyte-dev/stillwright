@@ -265,3 +265,53 @@ fn every_tray_of_a_simulated_column_is_rated() {
     assert!(worst > setup.feed_stage, "{worst}");
     assert!(most < 0.9, "{most}");
 }
+
+#[test]
+fn the_envelope_brackets_the_design_point() {
+    let l = load();
+    let s = trays::size(&l, 0.6, 0.8, 1.0).unwrap();
+    let mut t = Layout::standard(s.diameter, 0.6, s.downcomer_fraction);
+    t.hole_fraction = trays::open_area_for(&t, &[&l], 0.7).unwrap();
+    let e = trays::envelope(&t, &l, 1.0);
+    let (l0, v0) = e.design;
+    // at the design liquid rate the tray floods above and weeps below the design vapour
+    let near = |line: &[(f64, f64)]| {
+        line.iter()
+            .min_by(|a, b| (a.0 - l0).abs().total_cmp(&(b.0 - l0).abs()))
+            .copied()
+            .unwrap()
+    };
+    let (_, v_flood) = near(&e.flood);
+    let (_, v_weep) = near(&e.weep);
+    assert!(v_flood > v0 && v_weep < v0, "{v_weep} {v0} {v_flood}");
+    // the design runs at 80% of flood along its own L/V; holding the liquid while the vapour
+    // rises lowers the flow parameter and lifts the capacity, so the ratio falls a little lower
+    let ratio = v0 / v_flood;
+    assert!(ratio > 0.7 && ratio < 0.8, "{ratio}");
+    // more liquid floods sooner
+    assert!(e.flood.first().unwrap().1 > e.flood.last().unwrap().1);
+    assert!(!e.backup.is_empty());
+    // at the design vapour the downcomer still passes more than the design liquid
+    let (x_backup, _) = e
+        .backup
+        .iter()
+        .min_by(|a, b| (a.1 - v0).abs().total_cmp(&(b.1 - v0).abs()))
+        .copied()
+        .unwrap();
+    assert!(x_backup > l0, "{x_backup} {l0}");
+    // and more vapour backs the downcomer up sooner
+    assert!(e.backup.first().unwrap().0 > e.backup.last().unwrap().0);
+}
+
+#[test]
+fn the_envelope_draws_its_three_limits() {
+    let l = load();
+    let s = trays::size(&l, 0.6, 0.8, 1.0).unwrap();
+    let t = Layout::standard(s.diameter, 0.6, s.downcomer_fraction);
+    let e = trays::envelope(&t, &l, 1.0);
+    let text = stillwright::svg::envelope(&e, "a tray");
+    assert_eq!(text.matches("<polyline").count(), 4);
+    for word in ["flooding", "weeping", "downcomer", "design"] {
+        assert!(text.contains(word), "{word}");
+    }
+}

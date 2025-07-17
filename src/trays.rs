@@ -450,3 +450,74 @@ pub fn rate(
         .map(|(s, _)| *s);
     (rated, worst)
 }
+
+/// A tray's operating envelope in liquid and vapour mass flows, kg/s.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Envelope {
+    /// The vapour at flood for each liquid rate.
+    pub flood: Vec<(f64, f64)>,
+    /// The least vapour that keeps the tray from weeping, for each liquid rate.
+    pub weep: Vec<(f64, f64)>,
+    /// The most liquid the downcomer passes, for each vapour rate.
+    pub backup: Vec<(f64, f64)>,
+    /// The design point.
+    pub design: (f64, f64),
+}
+
+fn scaled(load: &Load, liquid: f64, vapour: f64) -> Load {
+    Load {
+        liquid: load.liquid * liquid,
+        vapour: load.vapour * vapour,
+        props: load.props,
+    }
+}
+
+/// Trace the limits of a tray about its design loads, from a tenth to twice the design
+/// liquid rate.
+pub fn envelope(layout: &Layout, load: &Load, system_factor: f64) -> Envelope {
+    let (l0, v0) = (load.liquid_mass(), load.vapour_mass());
+    let grid: Vec<f64> = (1..=40).map(|i| 0.05 * i as f64).collect();
+    let flood = grid
+        .iter()
+        .filter_map(|&a| {
+            let at = |b: f64| {
+                percent_flood(
+                    &scaled(load, a, b),
+                    layout.spacing,
+                    layout.diameter,
+                    system_factor,
+                ) - 1.0
+            };
+            crate::numeric::brent("flood line", at, 1e-3, 20.0, 1e-9)
+                .ok()
+                .map(|b| (a * l0, b * v0))
+        })
+        .collect();
+    let weep = grid
+        .iter()
+        .map(|&a| {
+            let l = scaled(load, a, 1.0);
+            let w = weep_velocity(layout, l.liquid_mass(), l.props.rho_l, l.props.rho_v);
+            let b = w * layout.hole_area() / load.vapour_volume();
+            (a * l0, b * v0)
+        })
+        .collect();
+    let backup = grid
+        .iter()
+        .filter_map(|&b| {
+            let at = |a: f64| {
+                let h = hydraulics(layout, &scaled(load, a, b), 1.0, system_factor);
+                h.backup - h.backup_limit
+            };
+            crate::numeric::brent("backup line", at, 1e-3, 20.0, 1e-9)
+                .ok()
+                .map(|a| (a * l0, b * v0))
+        })
+        .collect();
+    Envelope {
+        flood,
+        weep,
+        backup,
+        design: (l0, v0),
+    }
+}

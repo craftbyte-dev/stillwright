@@ -371,3 +371,43 @@ pub fn nice_step(span: f64) -> f64 {
     };
     nice * mag
 }
+
+/// A tray's performance diagram: vapour against liquid, bounded by flooding above, weeping
+/// below and the downcomer to the right, with the operating line through the design point.
+pub fn envelope(e: &crate::trays::Envelope, title: &str) -> String {
+    let all = e
+        .flood
+        .iter()
+        .chain(&e.weep)
+        .chain(&e.backup)
+        .chain(std::iter::once(&e.design));
+    let (mut xmax, mut ymax) = (0.0f64, 0.0f64);
+    for &(x, y) in all {
+        xmax = xmax.max(x);
+        ymax = ymax.max(y);
+    }
+    let (xmax, ymax) = (xmax * 1.05, ymax * 1.1);
+    let mut p = Plot::new(640.0, 480.0, (0.0, xmax), (0.0, ymax));
+    p.axes(
+        (nice_step(xmax), nice_step(ymax)),
+        ("liquid kg/s", "vapour kg/s"),
+    );
+    p.line(&e.flood, RED, 2.0, false);
+    p.line(&e.weep, BLUE, 2.0, false);
+    p.line(&e.backup, GREEN, 2.0, false);
+    let (l0, v0) = e.design;
+    let k = (xmax / l0).min(ymax / v0);
+    p.line(&[(0.0, 0.0), (l0 * k, v0 * k)], GREY, 1.0, true);
+    p.dot(l0, v0, INK);
+    p.label(l0 * 1.03, v0, "design", INK);
+    if let Some(&(x, y)) = e.flood.get(e.flood.len() / 3) {
+        p.label(x, y * 1.03, "flooding", RED);
+    }
+    if let Some(&(x, y)) = e.weep.get(e.weep.len() / 3) {
+        p.label(x, y * 0.85, "weeping", BLUE);
+    }
+    if let Some(&(x, y)) = e.backup.get(e.backup.len() / 2) {
+        p.label(x * 0.9, y, "downcomer", GREEN);
+    }
+    p.finish(title)
+}

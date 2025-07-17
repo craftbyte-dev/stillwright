@@ -542,6 +542,9 @@ struct TraysArgs {
     /// Overall tray efficiency; O'Connell's if left out
     #[arg(long)]
     efficiency: Option<f64>,
+    /// Draw the bottom tray's operating envelope into this SVG file
+    #[arg(long)]
+    svg: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::Args, Debug, Clone)]
