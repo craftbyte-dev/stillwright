@@ -134,3 +134,32 @@ fn the_vle_diagrams_draw_their_lines() {
     assert_eq!(x.matches("<polyline").count(), 2);
     assert_eq!(x.matches("<circle").count(), 2);
 }
+
+#[test]
+fn the_column_sketch_draws_every_tray_or_every_bed() {
+    let trayed = svg::Sketch {
+        title: "a column".into(),
+        diameter: 1.9,
+        height: 23.0,
+        top_space: 1.2,
+        bottom_space: 1.8,
+        trays: 34,
+        feed_tray: 15,
+        beds: Vec::new(),
+        feed_depth: 0.0,
+    };
+    let text = svg::column(&trayed);
+    // every tray is a line across the shell, plus the feed line
+    assert_eq!(text.matches("<line ").count(), 35);
+    assert!(text.contains("34 trays") && text.contains("1.9 m across"));
+    assert!(text.contains("condenser") && text.contains("reboiler"));
+    let packed = svg::Sketch {
+        beds: vec![(1.2, 6.0), (6.6, 12.0)],
+        feed_depth: 6.3,
+        trays: 0,
+        ..trayed
+    };
+    let text = svg::column(&packed);
+    assert!(text.contains("2 packed beds"));
+    assert_eq!(text.matches("fill=\"#dfe7ef\"").count(), 2);
+}

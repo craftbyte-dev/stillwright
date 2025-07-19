@@ -165,6 +165,17 @@ enum Command {
     Heatpump(HeatpumpArgs),
     /// Find the reflux that costs least per year, capital and utilities together
     Optimise(OptimiseArgs),
+    /// Sketch the column's elevation as SVG
+    Draw {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Where to write the drawing
+        #[arg(long, short)]
+        output: std::path::PathBuf,
+        /// Draw the packed design instead of the trayed one
+        #[arg(long)]
+        packed: bool,
+    },
     /// Write a Markdown design report for a column description
     Report {
         /// The column description, a TOML file
@@ -738,6 +749,20 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Optimise(args) => sizing::optimise_command(&args, sys, out),
         Command::Heatpump(args) => sizing::heatpump_command(&args, sys, out),
         Command::Preheat(args) => sizing::preheat_command(&args, sys, out),
+        Command::Draw {
+            file,
+            output,
+            packed,
+        } => {
+            let col = spec::load(&file)?;
+            let sketch = sizing::sketch(&col, packed)?;
+            save(&output, &svg::column(&sketch))?;
+            write_out(
+                out,
+                &format!("{} drawn to {}\n", col.name, output.display()),
+            )?;
+            Ok(0)
+        }
         Command::Report { file, output } => {
             let col = spec::load(&file)?;
             let text = report::markdown(&col)?;

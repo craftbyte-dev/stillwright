@@ -411,3 +411,136 @@ pub fn envelope(e: &crate::trays::Envelope, title: &str) -> String {
     }
     p.finish(title)
 }
+
+/// What an elevation sketch of a column shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sketch {
+    pub title: String,
+    /// m
+    pub diameter: f64,
+    pub height: f64,
+    /// Space above the top tray (or bed) and below the bottom one, m.
+    pub top_space: f64,
+    pub bottom_space: f64,
+    /// Real trays and the feed tray from the top; ignored when there are beds.
+    pub trays: usize,
+    pub feed_tray: usize,
+    /// Packed beds as heights from the top tangent, start and end, m.
+    pub beds: Vec<(f64, f64)>,
+    /// Where the feed enters, m below the top tangent, for a packed column.
+    pub feed_depth: f64,
+}
+
+/// An elevation sketch: the shell to scale in height, its trays or beds, the feed, and the
+/// condenser, reflux drum and reboiler around it.
+pub fn column(k: &Sketch) -> String {
+    let (w, h) = (520.0, 760.0);
+    let top = 70.0;
+    let scale = (h - 140.0) / k.height;
+    let width = (k.diameter * scale).clamp(50.0, 140.0);
+    let left = 170.0;
+    let right = left + width;
+    let y = |m: f64| top + m * scale;
+    let mut b: Vec<String> = Vec::new();
+    b.push(format!(
+        "<rect x=\"{left:.1}\" y=\"{top:.1}\" width=\"{width:.1}\" height=\"{:.1}\" rx=\"{:.1}\" fill=\"#f4f6f8\" stroke=\"{INK}\" stroke-width=\"2\"/>",
+        k.height * scale,
+        width / 4.0
+    ));
+    if k.beds.is_empty() {
+        let n = k.trays.max(1);
+        let span = k.height - k.top_space - k.bottom_space;
+        for i in 0..n {
+            let at = k.top_space + span * i as f64 / (n.max(2) - 1) as f64;
+            let colour = if i + 1 == k.feed_tray { RED } else { GREY };
+            b.push(format!(
+                "<line x1=\"{left:.1}\" y1=\"{yy:.1}\" x2=\"{right:.1}\" y2=\"{yy:.1}\" stroke=\"{colour}\"/>",
+                yy = y(at)
+            ));
+        }
+    } else {
+        for &(a, z) in &k.beds {
+            b.push(format!(
+                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" fill=\"#dfe7ef\" stroke=\"{GREY}\"/>",
+                left + 4.0,
+                y(a),
+                width - 8.0,
+                (z - a) * scale
+            ));
+        }
+    }
+    let feed_y = if k.beds.is_empty() {
+        let n = k.trays.max(2);
+        let span = k.height - k.top_space - k.bottom_space;
+        y(k.top_space + span * (k.feed_tray.max(1) - 1) as f64 / (n - 1) as f64)
+    } else {
+        y(k.feed_depth)
+    };
+    b.push(format!(
+        "<line x1=\"60\" y1=\"{feed_y:.1}\" x2=\"{left:.1}\" y2=\"{feed_y:.1}\" stroke=\"{RED}\" stroke-width=\"2\"/>\
+         <text x=\"60\" y=\"{:.1}\" font-size=\"12\" fill=\"{RED}\">feed</text>",
+        feed_y - 6.0
+    ));
+    // overhead line, condenser and reflux drum
+    let cx = right + 90.0;
+    b.push(format!(
+        "<polyline points=\"{mid:.1},{top:.1} {mid:.1},{t0:.1} {cx:.1},{t0:.1} {cx:.1},{t1:.1}\" fill=\"none\" stroke=\"{INK}\"/>\
+         <circle cx=\"{cx:.1}\" cy=\"{t1:.1}\" r=\"16\" fill=\"white\" stroke=\"{BLUE}\" stroke-width=\"2\"/>\
+         <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{BLUE}\">condenser</text>\
+         <rect x=\"{:.1}\" y=\"{:.1}\" width=\"60\" height=\"24\" rx=\"10\" fill=\"white\" stroke=\"{INK}\"/>\
+         <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{INK}\">drum</text>",
+        cx + 22.0,
+        top + 4.0,
+        cx - 30.0,
+        top + 40.0,
+        cx - 14.0,
+        top + 56.0,
+        mid = 0.5 * (left + right),
+        t0 = top - 30.0,
+        t1 = top - 2.0,
+    ));
+    // reboiler at the foot
+    let foot = top + k.height * scale;
+    b.push(format!(
+        "<polyline points=\"{mid:.1},{foot:.1} {mid:.1},{f1:.1} {rx:.1},{f1:.1} {rx:.1},{f2:.1} {right:.1},{f2:.1}\" fill=\"none\" stroke=\"{INK}\"/>\
+         <circle cx=\"{rx:.1}\" cy=\"{f3:.1}\" r=\"16\" fill=\"white\" stroke=\"{RED}\" stroke-width=\"2\"/>\
+         <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{RED}\">reboiler</text>",
+        right + 112.0,
+        foot + 30.0,
+        mid = 0.5 * (left + right),
+        f1 = foot + 24.0,
+        f2 = foot - 30.0,
+        f3 = foot + 2.0,
+        rx = right + 90.0,
+    ));
+    // dimensions
+    b.push(format!(
+        "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{INK}\" text-anchor=\"end\">{}</text>\
+         <text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{INK}\" text-anchor=\"middle\">{} m across</text>",
+        left - 10.0,
+        top + k.height * scale / 2.0,
+        escape(&format!("{:.1} m", k.height)),
+        0.5 * (left + right),
+        foot + 60.0,
+        trim(k.diameter)
+    ));
+    let what = if k.beds.is_empty() {
+        format!("{} trays", k.trays)
+    } else {
+        format!("{} packed beds", k.beds.len())
+    };
+    b.push(format!(
+        "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{INK}\" text-anchor=\"middle\">{}</text>",
+        0.5 * (left + right),
+        foot + 76.0,
+        escape(&what)
+    ));
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" font-family=\"sans-serif\">\n\
+         <rect width=\"{w}\" height=\"{h}\" fill=\"white\"/>\n\
+         <text x=\"{:.1}\" y=\"24\" font-size=\"15\" text-anchor=\"middle\" fill=\"{INK}\">{}</text>\n{}\n</svg>\n",
+        w / 2.0,
+        escape(&k.title),
+        b.join("\n")
+    )
+}

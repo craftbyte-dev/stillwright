@@ -989,3 +989,31 @@ fn trays_draws_the_operating_envelope() {
     assert!(std::fs::read_to_string(&path).unwrap().contains("flooding"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn draw_sketches_the_trayed_and_the_packed_column() {
+    let dir = std::env::temp_dir().join(format!("stillwright-draw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let a = dir.join("trays.svg");
+    let b = dir.join("packed.svg");
+    let (code, text) = run(&[
+        "draw",
+        "examples/benzene-toluene.toml",
+        "-o",
+        a.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "{text}");
+    assert!(std::fs::read_to_string(&a)
+        .unwrap()
+        .contains("trays</text>"));
+    let (code, _) = run(&[
+        "draw",
+        "examples/depentaniser.toml",
+        "-o",
+        b.to_str().unwrap(),
+        "--packed",
+    ]);
+    assert_eq!(code, 0);
+    assert!(std::fs::read_to_string(&b).unwrap().contains("packed beds"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

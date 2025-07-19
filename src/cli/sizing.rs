@@ -475,3 +475,63 @@ pub(super) fn control_command(
     write_out(out, &s)?;
     Ok(0)
 }
+
+/// The elevation sketch of a column as the design, the trays and the packing settings size it.
+pub(super) fn sketch(col: &spec::Column, packed: bool) -> Result<svg::Sketch> {
+    let d = design::run(col)?;
+    let ts = &col.trays;
+    let (top, bottom) = trays::loads(col, &d)?;
+    let allow = efficiency::Allowances::default();
+    if packed {
+        let p = packing::find(&col.packing.name)?;
+        let a = packing::size(&top, &p, col.packing.flood)?;
+        let b = packing::size(&bottom, &p, col.packing.flood)?;
+        let beds = packing::beds(&p, d.shell_stages(), d.shell_feed_stage());
+        let mut list = Vec::new();
+        let mut at = allow.top;
+        let gap = 0.6;
+        for (height, count) in [
+            (beds.rectifying, beds.rectifying_beds),
+            (beds.stripping, beds.stripping_beds),
+        ] {
+            let each = height / count.max(1) as f64;
+            for _ in 0..count {
+                if each > 0.0 {
+                    list.push((at, at + each));
+                }
+                at += each + gap;
+            }
+        }
+        let feed_depth =
+            allow.top + beds.rectifying + gap * beds.rectifying_beds as f64 - gap / 2.0;
+        return Ok(svg::Sketch {
+            title: format!("{}: {}", col.name, p.name),
+            diameter: trays::standard_diameter(a.diameter.max(b.diameter)),
+            height: at - gap + allow.bottom,
+            top_space: allow.top,
+            bottom_space: allow.bottom,
+            trays: 0,
+            feed_tray: 0,
+            beds: list,
+            feed_depth,
+        });
+    }
+    let a = trays::size(&top, ts.spacing, ts.flood, ts.system_factor)?;
+    let b = trays::size(&bottom, ts.spacing, ts.flood, ts.system_factor)?;
+    let e = match ts.efficiency {
+        Some(e) => e,
+        None => efficiency::oconnell(col, &d)?.overall,
+    };
+    let h = efficiency::height(d.shell_stages(), d.shell_feed_stage(), e, ts.spacing, allow)?;
+    Ok(svg::Sketch {
+        title: format!("{}: sieve trays", col.name),
+        diameter: trays::standard_diameter(a.diameter.max(b.diameter)),
+        height: h.height,
+        top_space: allow.top,
+        bottom_space: allow.bottom,
+        trays: h.trays,
+        feed_tray: h.feed_tray,
+        beds: Vec::new(),
+        feed_depth: 0.0,
+    })
+}
