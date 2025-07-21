@@ -31,6 +31,7 @@ pub mod sequence;
 pub mod shortcut;
 pub mod spec;
 pub mod svg;
+pub mod sweep;
 pub mod swing;
 pub mod table;
 pub mod template;

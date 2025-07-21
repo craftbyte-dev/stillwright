@@ -1017,3 +1017,15 @@ fn draw_sketches_the_trayed_and_the_packed_column() {
     assert!(std::fs::read_to_string(&b).unwrap().contains("packed beds"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn sweep_prints_the_trade_and_its_knee() {
+    let (code, text) = run(&["sweep", "examples/benzene-toluene.toml", "--steps", "10"]);
+    assert_eq!(code, 0, "{text}");
+    assert_eq!(
+        text.lines().filter(|l| l.contains(" kW")).count(),
+        10,
+        "{text}"
+    );
+    assert!(text.contains("saves less than a stage"), "{text}");
+}

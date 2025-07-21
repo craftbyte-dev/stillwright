@@ -544,3 +544,40 @@ pub fn column(k: &Sketch) -> String {
         b.join("\n")
     )
 }
+
+/// Stages and reboiler duty against reflux, the duty on a second scale.
+pub fn sweep(points: &[crate::sweep::Point], title: &str) -> String {
+    let x0 = points.first().map_or(1.0, |p| p.reflux);
+    let x1 = points.last().map_or(2.0, |p| p.reflux);
+    let n_max = points.iter().map(|p| p.stages).fold(0.0, f64::max) * 1.1;
+    let mut p = Plot::new(640.0, 480.0, (x0, x1), (0.0, n_max));
+    p.axes(
+        (nice_step(x1 - x0), nice_step(n_max)),
+        ("reflux ratio", "equilibrium stages"),
+    );
+    let stages: Vec<(f64, f64)> = points.iter().map(|q| (q.reflux, q.stages)).collect();
+    p.line(&stages, BLUE, 2.0, false);
+    let q_lo = points
+        .iter()
+        .map(|q| q.reboiler)
+        .fold(f64::INFINITY, f64::min);
+    let q_hi = points
+        .iter()
+        .map(|q| q.reboiler)
+        .fold(0.0, f64::max)
+        .max(q_lo * 1.01);
+    let duty: Vec<(f64, f64)> = points
+        .iter()
+        .map(|q| (q.reflux, (q.reboiler - q_lo) / (q_hi - q_lo) * n_max))
+        .collect();
+    p.line(&duty, RED, 1.5, true);
+    p.right_axis(
+        q_lo,
+        q_hi + (q_hi - q_lo) * 0.1,
+        nice_step(q_hi - q_lo),
+        "reboiler kW",
+    );
+    p.label(x0 + 0.05 * (x1 - x0), n_max * 0.95, "stages", BLUE);
+    p.label(x0 + 0.65 * (x1 - x0), n_max * 0.95, "reboiler duty", RED);
+    p.finish(title)
+}

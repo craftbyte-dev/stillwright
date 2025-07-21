@@ -35,6 +35,7 @@ use crate::shortcut;
 use crate::spec;
 pub use crate::spec::{parse_reflux, Reflux};
 use crate::svg;
+use crate::sweep;
 use crate::swing;
 use crate::template;
 use crate::thermo;
@@ -175,6 +176,23 @@ enum Command {
         /// Draw the packed design instead of the trayed one
         #[arg(long)]
         packed: bool,
+    },
+    /// Stages and reboiler duty against reflux
+    Sweep {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
+        /// Smallest multiple of the minimum reflux
+        #[arg(long, default_value_t = 1.05)]
+        from: f64,
+        /// Largest multiple of the minimum reflux
+        #[arg(long, default_value_t = 3.0)]
+        to: f64,
+        /// How many refluxes
+        #[arg(long, default_value_t = 12)]
+        steps: usize,
+        /// Draw the curves into this SVG file
+        #[arg(long)]
+        svg: Option<std::path::PathBuf>,
     },
     /// Write a Markdown design report for a column description
     Report {
@@ -761,6 +779,41 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                 out,
                 &format!("{} drawn to {}\n", col.name, output.display()),
             )?;
+            Ok(0)
+        }
+        Command::Sweep {
+            file,
+            from,
+            to,
+            steps,
+            svg: drawing,
+        } => {
+            let col = spec::load(&file)?;
+            let points = sweep::run(&col, from, to, steps)?;
+            let mut text = format!(
+                "{}: stages against reflux\n{:>7} {:>8} {:>8} {:>6} {:>14}\n",
+                col.name, "R/Rmin", "R", "stages", "feed", "reboiler"
+            );
+            for p in &points {
+                text += &format!(
+                    "{:>7.3} {:>8.3} {:>8.2} {:>6} {:>14}\n",
+                    p.times_minimum,
+                    p.reflux,
+                    p.stages,
+                    p.feed_stage,
+                    sys.duty(p.reboiler)
+                );
+            }
+            if let Some(k) = sweep::knee(&points) {
+                text += &format!(
+                    "past {k:.2} times the minimum another tenth of reflux saves less than a stage\n"
+                );
+            }
+            if let Some(path) = &drawing {
+                save(path, &svg::sweep(&points, &col.name))?;
+                text += &format!("curves written to {}\n", path.display());
+            }
+            write_out(out, &text)?;
             Ok(0)
         }
         Command::Report { file, output } => {
