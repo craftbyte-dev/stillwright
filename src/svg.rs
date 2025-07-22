@@ -581,3 +581,47 @@ pub fn sweep(points: &[crate::sweep::Point], title: &str) -> String {
     p.label(x0 + 0.65 * (x1 - x0), n_max * 0.95, "reboiler duty", RED);
     p.finish(title)
 }
+
+/// A batch run: the still and distillate compositions against the share of the charge
+/// distilled, with the reflux on a second scale when it changes.
+pub fn batch(run: &crate::batch::Run, charge: f64, light: &str, title: &str) -> String {
+    let mut p = Plot::new(640.0, 480.0, (0.0, 1.0), (0.0, 1.0));
+    p.axes(
+        (0.1, 0.1),
+        (
+            "share of the charge distilled",
+            &format!("fraction of {light}"),
+        ),
+    );
+    let off = |w: f64| 1.0 - w / charge;
+    let still: Vec<(f64, f64)> = run
+        .points
+        .iter()
+        .map(|q| (off(q.still), q.x_still))
+        .collect();
+    let top: Vec<(f64, f64)> = run
+        .points
+        .iter()
+        .map(|q| (off(q.still), q.x_distillate))
+        .collect();
+    p.line(&still, BLUE, 2.0, false);
+    p.line(&top, GREEN, 2.0, false);
+    p.label(0.02, still[0].1 - 0.05, "still", BLUE);
+    p.label(0.02, (top[0].1 + 0.03).min(0.97), "distillate", GREEN);
+    let r_lo = run
+        .points
+        .iter()
+        .map(|q| q.reflux)
+        .fold(f64::INFINITY, f64::min);
+    let r_hi = run.points.iter().map(|q| q.reflux).fold(0.0, f64::max);
+    if r_hi > r_lo * 1.001 {
+        let scaled: Vec<(f64, f64)> = run
+            .points
+            .iter()
+            .map(|q| (off(q.still), q.reflux / r_hi))
+            .collect();
+        p.line(&scaled, RED, 1.5, true);
+        p.right_axis(0.0, r_hi, nice_step(r_hi), "reflux ratio");
+    }
+    p.finish(title)
+}

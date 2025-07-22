@@ -163,3 +163,22 @@ fn the_column_sketch_draws_every_tray_or_every_bed() {
     assert!(text.contains("2 packed beds"));
     assert_eq!(text.matches("fill=\"#dfe7ef\"").count(), 2);
 }
+
+#[test]
+fn the_batch_drawing_shows_the_reflux_only_when_it_moves() {
+    use stillwright::batch;
+    use stillwright::mccabe::Curve;
+    let m = Mixture::ideal(component::find_all(&["benzene", "toluene"]).unwrap());
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let steady = batch::constant_reflux(&c, 100.0, 0.5, 0.2, 6, 3.0).unwrap();
+    let text = svg::batch(&steady, 100.0, "benzene", "steady");
+    assert_eq!(text.matches("<polyline").count(), 2);
+    assert!(!text.contains("reflux ratio"));
+    let rising = batch::constant_composition(&c, 100.0, 0.5, 0.2, 8, 0.95).unwrap();
+    let text = svg::batch(&rising, 100.0, "benzene", "rising");
+    assert_eq!(text.matches("<polyline").count(), 3);
+    assert!(text.contains("reflux ratio"));
+}

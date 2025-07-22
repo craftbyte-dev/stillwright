@@ -79,6 +79,17 @@ pub(super) fn batch_command(args: &BatchArgs, out: &mut dyn Write) -> Result<u8>
         run.boiled / boilup,
         tidy(boilup)
     );
+    if let Some(path) = &args.svg {
+        let title = format!(
+            "{} from {}: {how}",
+            mix.components[0].name, mix.components[1].name
+        );
+        save(
+            path,
+            &svg::batch(&run, charge, &mix.components[0].name, &title),
+        )?;
+        s += &format!("run drawn to {}\n", path.display());
+    }
     write_out(out, &s)?;
     Ok(0)
 }

@@ -327,6 +327,9 @@ struct BatchArgs {
     /// Use Raoult's law even for a pair with a built in model
     #[arg(long)]
     ideal: bool,
+    /// Draw the run into this SVG file
+    #[arg(long)]
+    svg: Option<std::path::PathBuf>,
 }
 
 #[derive(clap::Args, Debug)]

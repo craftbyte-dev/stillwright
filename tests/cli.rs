@@ -1029,3 +1029,28 @@ fn sweep_prints_the_trade_and_its_knee() {
     );
     assert!(text.contains("saves less than a stage"), "{text}");
 }
+
+#[test]
+fn batch_draws_its_run() {
+    let dir = std::env::temp_dir().join(format!("stillwright-batch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("run.svg");
+    let args = [
+        "batch",
+        "benzene",
+        "toluene",
+        "--x0",
+        "0.5",
+        "--until",
+        "0.2",
+        "--svg",
+        path.to_str().unwrap(),
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("run drawn to"), "{text}");
+    assert!(std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("distillate"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
