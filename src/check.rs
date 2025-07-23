@@ -175,24 +175,10 @@ fn review_design(col: &Column, d: &Summary, out: &mut Vec<Finding>) -> Result<()
             );
         }
     }
-    let (top, bottom) = trays::loads(col, d)?;
+    let laid = trays::lay_out(col, d)?;
+    let (top, bottom, layout) = (laid.top, laid.bottom, laid.layout);
     let ts = &col.trays;
-    let a = trays::size(&top, ts.spacing, ts.flood, ts.system_factor)?;
-    let b = trays::size(&bottom, ts.spacing, ts.flood, ts.system_factor)?;
-    let diameter = trays::standard_diameter(a.diameter.max(b.diameter));
-    let mut layout = trays::Layout::standard(
-        diameter,
-        ts.spacing,
-        a.downcomer_fraction.max(b.downcomer_fraction),
-    );
-    layout.weir_height = ts.weir;
-    layout.hole_diameter = ts.hole;
-    if let Some(open) = ts
-        .open
-        .or_else(|| trays::open_area_for(&layout, &[&top, &bottom], ts.turndown))
-    {
-        layout.hole_fraction = open;
-    }
+    let diameter = layout.diameter;
     for (name, load) in [("top", &top), ("bottom", &bottom)] {
         for p in trays::hydraulics(&layout, load, ts.turndown, ts.system_factor).problems() {
             note(

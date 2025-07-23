@@ -315,3 +315,21 @@ fn the_envelope_draws_its_three_limits() {
         assert!(text.contains(word), "{word}");
     }
 }
+
+#[test]
+fn laying_out_follows_the_column_settings() {
+    let col = spec::load(std::path::Path::new("examples/depentaniser.toml")).unwrap();
+    let d = design::run(&col).unwrap();
+    let laid = trays::lay_out(&col, &d).unwrap();
+    // the example asks for 700 mm spacing and a 60% turndown
+    assert_eq!(laid.layout.spacing, 0.7);
+    let wider = laid.top_size.diameter.max(laid.bottom_size.diameter);
+    assert_eq!(laid.layout.diameter, trays::standard_diameter(wider));
+    assert!(!trays::weeping(&laid.layout, &laid.top, 0.6).weeps());
+    assert!(!trays::weeping(&laid.layout, &laid.bottom, 0.6).weeps());
+    let fixed = std::fs::read_to_string("examples/depentaniser.toml")
+        .unwrap()
+        .replace("turndown = 0.6", "turndown = 0.6\nopen = 0.09");
+    let col = spec::parse(&fixed).unwrap();
+    assert_eq!(trays::lay_out(&col, &d).unwrap().layout.hole_fraction, 0.09);
+}

@@ -73,23 +73,11 @@ pub fn markdown(col: &Column) -> Result<String> {
         num(d.v_strip, 1)
     );
 
-    let (top, bottom) = trays::loads(col, &d)?;
+    let laid = trays::lay_out(col, &d)?;
+    let (top, bottom, layout) = (laid.top, laid.bottom, laid.layout);
     let ts = &col.trays;
     let spacing = ts.spacing;
-    let a = trays::size(&top, spacing, ts.flood, ts.system_factor)?;
-    let b = trays::size(&bottom, spacing, ts.flood, ts.system_factor)?;
-    let diameter = trays::standard_diameter(a.diameter.max(b.diameter));
-    let mut layout = trays::Layout::standard(
-        diameter,
-        spacing,
-        a.downcomer_fraction.max(b.downcomer_fraction),
-    );
-    layout.weir_height = ts.weir;
-    layout.hole_diameter = ts.hole;
-    layout.hole_fraction = ts
-        .open
-        .or_else(|| trays::open_area_for(&layout, &[&top, &bottom], ts.turndown))
-        .unwrap_or(0.04);
+    let diameter = layout.diameter;
     let overall = match ts.efficiency {
         Some(e) => e,
         None => efficiency::oconnell(col, &d)?.overall,

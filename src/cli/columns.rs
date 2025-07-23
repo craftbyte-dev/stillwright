@@ -571,17 +571,8 @@ pub(super) fn short(name: &str) -> String {
 /// Every tray of a simulated column rated against the tower its design sizes.
 fn rate_lines(col: &spec::Column, d: &design::Summary, p: &rigorous::Profile) -> Result<String> {
     let ts = &col.trays;
-    let (top, bottom) = trays::loads(col, d)?;
-    let a = trays::size(&top, ts.spacing, ts.flood, ts.system_factor)?;
-    let b = trays::size(&bottom, ts.spacing, ts.flood, ts.system_factor)?;
-    let diameter = trays::standard_diameter(a.diameter.max(b.diameter));
-    let mut layout = trays::Layout::standard(
-        diameter,
-        ts.spacing,
-        a.downcomer_fraction.max(b.downcomer_fraction),
-    );
-    layout.weir_height = ts.weir;
-    layout.hole_diameter = ts.hole;
+    let mut layout = trays::lay_out(col, d)?.layout;
+    let diameter = layout.diameter;
     let loads = trays::stage_loads(&col.mix, p);
     let all: Vec<&trays::Load> = loads.iter().map(|(_, l)| l).collect();
     layout.hole_fraction = ts

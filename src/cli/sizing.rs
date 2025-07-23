@@ -516,8 +516,7 @@ pub(super) fn sketch(col: &spec::Column, packed: bool) -> Result<svg::Sketch> {
             feed_depth,
         });
     }
-    let a = trays::size(&top, ts.spacing, ts.flood, ts.system_factor)?;
-    let b = trays::size(&bottom, ts.spacing, ts.flood, ts.system_factor)?;
+    let diameter = trays::lay_out(col, &d)?.layout.diameter;
     let e = match ts.efficiency {
         Some(e) => e,
         None => efficiency::oconnell(col, &d)?.overall,
@@ -525,7 +524,7 @@ pub(super) fn sketch(col: &spec::Column, packed: bool) -> Result<svg::Sketch> {
     let h = efficiency::height(d.shell_stages(), d.shell_feed_stage(), e, ts.spacing, allow)?;
     Ok(svg::Sketch {
         title: format!("{}: sieve trays", col.name),
-        diameter: trays::standard_diameter(a.diameter.max(b.diameter)),
+        diameter,
         height: h.height,
         top_space: allow.top,
         bottom_space: allow.bottom,

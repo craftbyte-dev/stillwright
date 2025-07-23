@@ -521,3 +521,43 @@ pub fn envelope(layout: &Layout, load: &Load, system_factor: f64) -> Envelope {
         design: (l0, v0),
     }
 }
+
+/// A designed column's trays laid out by its own settings: both end loads and sizings, and
+/// the layout of the tower that carries the larger.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaidOut {
+    pub top: Load,
+    pub bottom: Load,
+    pub top_size: Sizing,
+    pub bottom_size: Sizing,
+    pub layout: Layout,
+}
+
+/// Lay out a designed column's trays by its tray settings: the diameter rounded up to a
+/// fabricator's step, and the open area as set or else as large as weeping allows.
+pub fn lay_out(col: &Column, d: &Summary) -> Result<LaidOut> {
+    let ts = &col.trays;
+    let (top, bottom) = loads(col, d)?;
+    let top_size = size(&top, ts.spacing, ts.flood, ts.system_factor)?;
+    let bottom_size = size(&bottom, ts.spacing, ts.flood, ts.system_factor)?;
+    let mut layout = Layout::standard(
+        standard_diameter(top_size.diameter.max(bottom_size.diameter)),
+        ts.spacing,
+        top_size
+            .downcomer_fraction
+            .max(bottom_size.downcomer_fraction),
+    );
+    layout.weir_height = ts.weir;
+    layout.hole_diameter = ts.hole;
+    layout.hole_fraction = ts
+        .open
+        .or_else(|| open_area_for(&layout, &[&top, &bottom], ts.turndown))
+        .unwrap_or(0.04);
+    Ok(LaidOut {
+        top,
+        bottom,
+        top_size,
+        bottom_size,
+        layout,
+    })
+}

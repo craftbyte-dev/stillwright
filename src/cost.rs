@@ -125,10 +125,7 @@ pub struct Costing {
 /// Cost a designed column with sieve trays at 600 mm spacing and 80% of flood.
 pub fn cost(col: &Column, d: &Summary, rates: &Rates) -> Result<Costing> {
     let spacing = col.trays.spacing;
-    let (top, bottom) = trays::loads(col, d)?;
-    let a = trays::size(&top, spacing, col.trays.flood, col.trays.system_factor)?;
-    let b = trays::size(&bottom, spacing, col.trays.flood, col.trays.system_factor)?;
-    let diameter = trays::standard_diameter(a.diameter.max(b.diameter));
+    let diameter = trays::lay_out(col, d)?.layout.diameter;
     let e = match col.trays.efficiency {
         Some(e) => e,
         None => efficiency::oconnell(col, d)?.overall,
