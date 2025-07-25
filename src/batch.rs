@@ -232,3 +232,64 @@ pub fn constant_composition(
     }
     finish(points, charge, x0, |p| p.reflux)
 }
+
+/// A multicomponent simple distillation at constant relative volatility.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Multi {
+    /// Relative volatility of each component to the heaviest, at the charge's bubble point.
+    pub alpha: Vec<f64>,
+    /// Component amounts left in the still and collected overhead, kmol.
+    pub still: Vec<f64>,
+    pub distillate: Vec<f64>,
+}
+
+/// Boil off `share` of a charge (component amounts in kmol) in a simple still, by Rayleigh's
+/// equation for constant relative volatility: each component's remaining fraction is the
+/// heaviest component's remaining fraction raised to its volatility.
+pub fn rayleigh_multi(
+    mix: &crate::vle::Mixture,
+    charge: &[f64],
+    share: f64,
+    p: f64,
+) -> Result<Multi> {
+    if !(share > 0.0 && share < 1.0) {
+        return Err(Error::spec(
+            "boil off a share of the charge between 0 and 1",
+        ));
+    }
+    if charge.len() != mix.len() || charge.iter().any(|c| !(c.is_finite() && *c >= 0.0)) {
+        return Err(Error::spec(
+            "the charge needs one non negative amount per component",
+        ));
+    }
+    let total: f64 = charge.iter().sum();
+    if total <= 0.0 {
+        return Err(Error::spec("the charge holds nothing"));
+    }
+    let z: Vec<f64> = charge.iter().map(|c| c / total).collect();
+    let e = mix.bubble_t(&z, p)?;
+    let k = mix.k_values(&e.x, e.t, p);
+    let k_min = k.iter().cloned().fold(f64::INFINITY, f64::min);
+    let alpha: Vec<f64> = k.iter().map(|k| k / k_min).collect();
+    let left = total * (1.0 - share);
+    let held = |s: f64| -> f64 {
+        charge
+            .iter()
+            .zip(&alpha)
+            .map(|(c, a)| c * s.powf(*a))
+            .sum::<f64>()
+            - left
+    };
+    let s = brent("multicomponent Rayleigh", held, 1e-300, 1.0, 1e-14)?;
+    let still: Vec<f64> = charge
+        .iter()
+        .zip(&alpha)
+        .map(|(c, a)| c * s.powf(*a))
+        .collect();
+    let distillate = charge.iter().zip(&still).map(|(c, w)| c - w).collect();
+    Ok(Multi {
+        alpha,
+        still,
+        distillate,
+    })
+}

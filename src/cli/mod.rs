@@ -139,6 +139,19 @@ enum Command {
     Rigorous(RigorousArgs),
     /// Batch distillation of a binary charge
     Batch(BatchArgs),
+    /// Boil off part of a multicomponent charge in a simple still, as in:
+    /// rayleigh pentane=30 hexane=40 heptane=30 --share 0.4
+    Rayleigh {
+        /// Components and their amounts in kmol, as name=amount
+        #[arg(required = true)]
+        charge: Vec<String>,
+        /// Share of the charge boiled off
+        #[arg(long)]
+        share: f64,
+        /// Pressure
+        #[arg(long, short, default_value = "1 atm")]
+        pressure: String,
+    },
     /// Pressure swing distillation across a pressure sensitive azeotrope
     Swing(SwingArgs),
     /// Fit activity coefficient constants of a binary to measured data
@@ -733,6 +746,39 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
         Command::Shortcut(args) => columns::shortcut_command(&args, sys, out),
         Command::Rigorous(args) => columns::rigorous_command(&args, out),
         Command::Batch(args) => still::batch_command(&args, out),
+        Command::Rayleigh {
+            charge,
+            share,
+            pressure,
+        } => {
+            let (comps, amounts) = parse_amounts(&charge)?;
+            let mix = Mixture::with_builtin(comps);
+            let r = batch::rayleigh_multi(&mix, &amounts, share, units::pressure(&pressure)?)?;
+            let d_total: f64 = r.distillate.iter().sum();
+            let w_total: f64 = r.still.iter().sum();
+            let mut s = format!(
+                "simple still boiling off {}% of {} kmol\n{:<15} {:>7} {:>10} {:>10} {:>9}\n",
+                tidy(share * 100.0),
+                tidy(amounts.iter().sum()),
+                "component",
+                "alpha",
+                "overhead",
+                "left",
+                "recovered"
+            );
+            for (i, c) in mix.components.iter().enumerate() {
+                s += &format!(
+                    "{:<15} {:>7.3} {:>10.4} {:>10.4} {:>8.1}%\n",
+                    c.name,
+                    r.alpha[i],
+                    r.distillate[i] / d_total,
+                    r.still[i] / w_total,
+                    100.0 * r.distillate[i] / amounts[i].max(1e-300)
+                );
+            }
+            write_out(out, &s)?;
+            Ok(0)
+        }
         Command::Swing(args) => equilibrium::swing_command(&args, sys, out),
         Command::Fit(args) => equilibrium::fit_command(&args, sys, out),
         Command::Residue {

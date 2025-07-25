@@ -167,3 +167,51 @@ fn a_distillate_out_of_reach_is_refused() {
     assert!(batch::constant_composition(&c, 100.0, 0.5, 0.2, 5, 0.4).is_err());
     assert!(batch::reflux_for(&c, 0.95, 0.4, 8).unwrap() > 0.0);
 }
+
+#[test]
+fn multicomponent_rayleigh_balances_and_strips_the_lightest_first() {
+    let m = Mixture::ideal(component::find_all(&["n-pentane", "n-hexane", "n-heptane"]).unwrap());
+    let charge = [30.0, 40.0, 30.0];
+    let r = batch::rayleigh_multi(&m, &charge, 0.4, 101.325).unwrap();
+    for (i, c) in charge.iter().enumerate() {
+        close(r.still[i] + r.distillate[i], *c, 1e-9);
+    }
+    close(r.still.iter().sum::<f64>(), 60.0, 1e-9);
+    let recovered: Vec<f64> = (0..3).map(|i| r.distillate[i] / charge[i]).collect();
+    assert!(
+        recovered[0] > recovered[1] && recovered[1] > recovered[2],
+        "{recovered:?}"
+    );
+    assert_eq!(r.alpha[2], 1.0);
+    // the closed form holds for every component: still fraction = s^alpha
+    let s = r.still[2] / charge[2];
+    for (i, c) in charge.iter().enumerate() {
+        close(r.still[i] / c, s.powf(r.alpha[i]), 1e-9);
+    }
+}
+
+#[test]
+fn a_binary_multicomponent_still_agrees_with_rayleigh_for_constant_volatility() {
+    let m = bt();
+    let r = batch::rayleigh_multi(&m, &[50.0, 50.0], 0.5, 101.325).unwrap();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let x_end = r.still[0] / (r.still[0] + r.still[1]);
+    let exact = batch::rayleigh(&c, 100.0, 0.5, x_end).unwrap();
+    // the volatility drifts as the still warms, so the two agree only roughly
+    assert!(
+        (exact.last().still - 50.0).abs() < 3.0,
+        "{}",
+        exact.last().still
+    );
+}
+
+#[test]
+fn a_multicomponent_still_refuses_bad_shares_and_charges() {
+    let m = bt();
+    assert!(batch::rayleigh_multi(&m, &[50.0, 50.0], 1.0, 101.325).is_err());
+    assert!(batch::rayleigh_multi(&m, &[50.0], 0.5, 101.325).is_err());
+    assert!(batch::rayleigh_multi(&m, &[0.0, 0.0], 0.5, 101.325).is_err());
+}

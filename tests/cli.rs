@@ -1054,3 +1054,22 @@ fn batch_draws_its_run() {
         .contains("distillate"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn rayleigh_boils_off_a_multicomponent_charge() {
+    let args = [
+        "rayleigh",
+        "pentane=30",
+        "hexane=40",
+        "heptane=30",
+        "--share",
+        "0.4",
+    ];
+    let (code, text) = run(&args);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.starts_with("simple still boiling off 40% of 100 kmol"),
+        "{text}"
+    );
+    assert_eq!(text.lines().count(), 5, "{text}");
+}
