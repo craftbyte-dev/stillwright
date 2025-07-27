@@ -5,7 +5,7 @@
 use serde::Serialize;
 
 use crate::energy::{self, Duties, Stream};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::mccabe;
 use crate::shortcut;
 use crate::spec::Column;
@@ -53,6 +53,9 @@ pub struct Summary {
     pub steps: Vec<(f64, f64)>,
     /// True when the condenser is partial and so the first equilibrium stage.
     pub partial_condenser: bool,
+    /// Live steam blown in under the bottom tray instead of a reboiler, kmol/h; zero when the
+    /// column has a reboiler.
+    pub steam: f64,
 }
 
 impl Summary {
@@ -72,7 +75,10 @@ impl Summary {
     /// Equilibrium stages inside the shell, the reboiler included: a partial condenser is a
     /// stage of the design but stands outside the column.
     pub fn shell_stages(&self) -> f64 {
+        // with live steam every stage is a tray; the one added back stands in for the
+        // reboiler that the tray count leaves out
         self.stages - if self.partial_condenser { 1.0 } else { 0.0 }
+            + if self.steam > 0.0 { 1.0 } else { 0.0 }
     }
 
     /// The feed stage counted from the top of the shell.
@@ -123,6 +129,7 @@ pub fn run(col: &Column) -> Result<Summary> {
             duties: placeholder_duties(),
             steps: Vec::new(),
             partial_condenser: col.partial_condenser,
+            steam: 0.0,
         }
     };
     let balance = if col.partial_condenser {
@@ -139,6 +146,10 @@ pub fn run(col: &Column) -> Result<Summary> {
         s.reflux,
         col.p,
     )?;
+    if s.steam > 0.0 {
+        // the steam brings its own heat: there is no reboiler duty to pay
+        s.duties.reboiler = 0.0;
+    }
     Ok(s)
 }
 
@@ -177,7 +188,16 @@ fn binary(col: &Column, q: f64) -> Result<Summary> {
         reflux: col.reflux.resolve(min.reflux),
         murphree: col.murphree,
     };
-    let m = mccabe::design(&curve, &spec)?;
+    let m = if col.open_steam {
+        if flip {
+            return Err(Error::spec(
+                "live steam is the heavy component: list it second",
+            ));
+        }
+        mccabe::open_steam(&curve, &spec)?
+    } else {
+        mccabe::design(&curve, &spec)?
+    };
     let split = |total: f64, x: f64| -> Vec<f64> {
         let light = total * x;
         let heavy = total - light;
@@ -204,5 +224,6 @@ fn binary(col: &Column, q: f64) -> Result<Summary> {
         duties: placeholder_duties(),
         steps: m.steps,
         partial_condenser: col.partial_condenser,
+        steam: if col.open_steam { m.v_strip } else { 0.0 },
     })
 }

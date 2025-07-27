@@ -112,3 +112,53 @@ fn a_partial_condenser_moves_a_stage_out_of_the_shell() {
         .to_string()
         .contains("total or partial"));
 }
+
+#[test]
+fn live_steam_takes_the_place_of_the_reboiler() {
+    let col = load("methanol-stripper");
+    assert!(col.open_steam);
+    let d = design::run(&col).unwrap();
+    assert!(d.steam > 0.0);
+    assert_eq!(d.duties.reboiler, 0.0);
+    // the steam condenses into the bottoms
+    close(
+        d.distillate() + d.bottoms(),
+        col.total_feed() + d.steam,
+        1e-9,
+    );
+    // every stage is a tray, so the shell holds one more than the stage count would say
+    close(d.shell_stages(), d.stages + 1.0, 1e-12);
+    let boiled = col.clone();
+    let boiled = spec::Column {
+        open_steam: false,
+        ..boiled
+    };
+    let r = design::run(&boiled).unwrap();
+    assert_eq!(r.steam, 0.0);
+    assert!(r.duties.reboiler > 0.0);
+}
+
+#[test]
+fn live_steam_needs_a_binary_with_the_steam_listed_second() {
+    let text = std::fs::read_to_string("examples/methanol-stripper.toml").unwrap();
+    let flipped = text
+        .replace("[\"methanol\", \"water\"]", "[\"water\", \"methanol\"]")
+        .replace("[0.3, 0.7]", "[0.7, 0.3]");
+    let e = design::run(&spec::parse(&flipped).unwrap()).unwrap_err();
+    assert!(e.to_string().contains("list it second"), "{e}");
+    let odd = text.replace("stripping = \"steam\"", "stripping = \"magic\"");
+    assert!(spec::parse(&odd)
+        .unwrap_err()
+        .to_string()
+        .contains("reboiler or by steam"));
+    let three = std::fs::read_to_string("examples/acetone-recovery.toml")
+        .unwrap()
+        .replace(
+            "reflux = \"1.4x\"",
+            "reflux = \"1.4x\"\nstripping = \"steam\"",
+        );
+    assert!(spec::parse(&three)
+        .unwrap_err()
+        .to_string()
+        .contains("binaries only"));
+}

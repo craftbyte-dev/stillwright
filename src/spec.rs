@@ -249,6 +249,7 @@ struct ColumnSpec {
     reflux: Option<String>,
     murphree: Option<f64>,
     condenser: Option<String>,
+    stripping: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -295,6 +296,8 @@ pub struct Column {
     pub murphree: f64,
     /// True when the distillate leaves the condenser as vapour.
     pub partial_condenser: bool,
+    /// True when live steam strips the column instead of a reboiler.
+    pub open_steam: bool,
     pub trays: TraySettings,
     pub packing: PackingSettings,
     pub site: Site,
@@ -439,6 +442,28 @@ pub fn parse(text: &str) -> Result<Column> {
             Some(other) => {
                 return Err(Error::spec(format!(
                     "a condenser is total or partial, not {other:?}"
+                )))
+            }
+        },
+        open_steam: match f
+            .column
+            .stripping
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            None | Some("reboiler") => false,
+            Some("steam") => {
+                if names.len() != 2 {
+                    return Err(Error::spec(
+                        "live steam stripping is worked for binaries only",
+                    ));
+                }
+                true
+            }
+            Some(other) => {
+                return Err(Error::spec(format!(
+                    "a column is stripped by a reboiler or by steam, not {other:?}"
                 )))
             }
         },

@@ -1,0 +1,16 @@
+name = "Methanol recovery stripped with live steam"
+pressure = "1 atm"
+
+[feed]
+flow = "150 kmol/h"
+components = ["methanol", "water"]
+fractions = [0.3, 0.7]
+q = 1.0
+
+[column]
+light_key = "methanol"
+heavy_key = "water"
+light_recovery = 0.99
+heavy_recovery = 0.97
+reflux = "1.3x"
+stripping = "steam"

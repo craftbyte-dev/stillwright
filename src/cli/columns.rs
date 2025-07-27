@@ -297,15 +297,27 @@ pub(super) fn design_text(
     if d.partial_condenser {
         s += "partial condenser: the distillate leaves as vapour and the condenser is the first stage\n";
     }
+    if d.steam > 0.0 {
+        s += &format!(
+            "stripped by {} of live {} under the bottom tray, which condenses into the bottoms\n",
+            sys.flow(d.steam),
+            col.mix.components[col.keys.heavy].name
+        );
+    }
     s += &format!(
         "minimum reflux {:.3}, minimum stages {:.2}\n",
         d.reflux_min, d.nmin
     );
     s += &format!(
-        "reflux {:.3} ({:.2} times the minimum), {:.2} equilibrium stages with the reboiler, feed on stage {}\n",
+        "reflux {:.3} ({:.2} times the minimum), {:.2} equilibrium stages {}, feed on stage {}\n",
         d.reflux,
         d.reflux / d.reflux_min,
         d.stages,
+        if d.steam > 0.0 {
+            "all of them trays"
+        } else {
+            "with the reboiler"
+        },
         d.feed_stage
     );
     s += &format!(
