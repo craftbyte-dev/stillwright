@@ -231,9 +231,11 @@ fn site(s: Option<SiteSpec>) -> Result<Site> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FeedSpec {
-    flow: String,
+    flow: Option<String>,
     components: Vec<String>,
-    fractions: Vec<f64>,
+    fractions: Option<Vec<f64>>,
+    /// Component flows in kmol/h, instead of a total flow and fractions.
+    flows: Option<Vec<f64>>,
     temperature: Option<String>,
     q: Option<f64>,
     vapour_fraction: Option<f64>,
@@ -359,6 +361,31 @@ fn model(spec: Option<&ModelSpec>, n: usize) -> Result<Option<Activity>> {
     Ok(Some(activity))
 }
 
+/// The feed as written: the amounts, what they are called, and the total flow when it is
+/// given apart from them.
+fn feed_amounts(feed: &FeedSpec) -> Result<(Vec<f64>, &'static str, Option<f64>)> {
+    match (&feed.flow, &feed.fractions, &feed.flows) {
+        (Some(flow), Some(fractions), None) => Ok((
+            fractions.clone(),
+            "fractions",
+            Some(units::molar_flow(flow)?),
+        )),
+        (None, None, Some(flows)) => {
+            if flows.iter().any(|f| !(f.is_finite() && *f >= 0.0)) {
+                return Err(Error::spec("a component flow in the feed is negative"));
+            }
+            Ok((flows.clone(), "flows", None))
+        }
+        (_, _, Some(_)) => Err(Error::spec(
+            "give the feed either flows, or a flow with fractions, not both",
+        )),
+        (None, _, None) => Err(Error::spec(
+            "the feed needs a flow with its fractions, or a flow for each component",
+        )),
+        (Some(_), None, None) => Err(Error::spec("the feed flow needs fractions to go with it")),
+    }
+}
+
 /// Read a column description from TOML text.
 pub fn parse(text: &str) -> Result<Column> {
     let f: FileSpec = toml::from_str(text).map_err(|e| Error::spec(e.message().to_string()))?;
@@ -366,11 +393,12 @@ pub fn parse(text: &str) -> Result<Column> {
     if names.len() < 2 {
         return Err(Error::spec("the feed needs at least two components"));
     }
-    if names.len() != f.feed.fractions.len() {
+    let (amounts, what, total) = feed_amounts(&f.feed)?;
+    if names.len() != amounts.len() {
         return Err(Error::spec(format!(
-            "{} components but {} fractions in the feed",
+            "{} components but {} {what} in the feed",
             names.len(),
-            f.feed.fractions.len()
+            amounts.len()
         )));
     }
     let comps = component::find_all(&names)?;
@@ -379,8 +407,11 @@ pub fn parse(text: &str) -> Result<Column> {
         Some(a) => Mixture::new(comps, a)?,
         None => Mixture::with_builtin(comps),
     };
-    let z = crate::numeric::normalise(&f.feed.fractions)?;
-    let total = units::molar_flow(&f.feed.flow)?;
+    let z = crate::numeric::normalise(&amounts)?;
+    let total = match total {
+        Some(t) => t,
+        None => amounts.iter().sum(),
+    };
     if total <= 0.0 {
         return Err(Error::spec("the feed flow must be above zero"));
     }

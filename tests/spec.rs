@@ -169,3 +169,71 @@ fn a_mistyped_setting_is_named() {
     let t = format!("{BASE}\n[trays]\nspacing = \"wide\"\n");
     assert!(spec::parse(&t).is_err());
 }
+
+const FLOWS: &str = r#"
+name = "by flows"
+pressure = "1 atm"
+
+[feed]
+components = ["n-pentane", "n-hexane", "n-heptane"]
+flows = [20, 50, 30]
+
+[column]
+light_key = "n-pentane"
+heavy_key = "n-hexane"
+light_recovery = 0.98
+"#;
+
+#[test]
+fn a_feed_can_be_given_as_component_flows() {
+    let c = spec::parse(FLOWS).unwrap();
+    assert_eq!(c.feed, vec![20.0, 50.0, 30.0]);
+    close(c.total_feed(), 100.0, 1e-12);
+    close(c.z()[1], 0.5, 1e-12);
+}
+
+#[test]
+fn a_feed_must_be_given_one_way_and_completely() {
+    let both = FLOWS.replace(
+        "flows = [20, 50, 30]",
+        "flows = [20, 50, 30]\nflow = \"100 kmol/h\"\nfractions = [0.2, 0.5, 0.3]",
+    );
+    let e = spec::parse(&both).unwrap_err();
+    assert!(e.to_string().contains("not both"), "{e}");
+    let neither = FLOWS.replace("flows = [20, 50, 30]", "");
+    assert!(spec::parse(&neither)
+        .unwrap_err()
+        .to_string()
+        .contains("needs a flow"));
+    let lonely = FLOWS.replace("flows = [20, 50, 30]", "flow = \"100 kmol/h\"");
+    assert!(spec::parse(&lonely)
+        .unwrap_err()
+        .to_string()
+        .contains("needs fractions"));
+    let short = FLOWS.replace("flows = [20, 50, 30]", "flows = [20, 50]");
+    assert!(spec::parse(&short)
+        .unwrap_err()
+        .to_string()
+        .contains("3 components but 2 flows"));
+    let negative = FLOWS.replace("flows = [20, 50, 30]", "flows = [20, -50, 30]");
+    assert!(spec::parse(&negative)
+        .unwrap_err()
+        .to_string()
+        .contains("negative"));
+    let empty = FLOWS.replace("flows = [20, 50, 30]", "flows = [0, 0, 0]");
+    assert!(spec::parse(&empty).is_err());
+}
+
+#[test]
+fn flows_and_fractions_describe_the_same_column() {
+    let a = spec::parse(FLOWS).unwrap();
+    let b = spec::parse(&FLOWS.replace(
+        "flows = [20, 50, 30]",
+        "flow = \"100 kmol/h\"\nfractions = [0.2, 0.5, 0.3]",
+    ))
+    .unwrap();
+    assert_eq!(a.feed, b.feed);
+    let da = stillwright::design::run(&a).unwrap();
+    let db = stillwright::design::run(&b).unwrap();
+    close(da.stages, db.stages, 1e-12);
+}
