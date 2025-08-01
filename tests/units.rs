@@ -153,3 +153,11 @@ fn reports_write_in_either_system() {
     assert_eq!(us.mass_flow(453.59237), "1000 lb/h");
     assert_eq!(System::default(), System::Si);
 }
+
+#[test]
+fn pressure_drops_read_in_either_system() {
+    use stillwright::units::System;
+    assert_eq!(System::Si.pressure_drop(3400.0), "3.4 kPa");
+    assert_eq!(System::Us.pressure_drop(6894.757), "1.00 psi");
+    assert_eq!(System::Si.pressure_drop(0.0), "0.0 kPa");
+}

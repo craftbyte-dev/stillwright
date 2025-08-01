@@ -1073,3 +1073,43 @@ fn rayleigh_boils_off_a_multicomponent_charge() {
     );
     assert_eq!(text.lines().count(), 5, "{text}");
 }
+
+#[test]
+fn packing_cost_and_recompression_follow_the_us_flag() {
+    let (_, text) = run(&["--us", "packing", "examples/depentaniser.toml"]);
+    assert!(text.contains(" ft above the feed"), "{text}");
+    assert!(text.contains(" psi; "), "{text}");
+    let (_, text) = run(&["packing", "examples/depentaniser.toml"]);
+    assert!(
+        text.contains(" m above the feed") && text.contains(" kPa; "),
+        "{text}"
+    );
+    let (_, text) = run(&["--us", "cost", "examples/benzene-toluene.toml"]);
+    assert!(text.contains(" ft across, "), "{text}");
+    let (_, text) = run(&["--us", "heatpump", "examples/benzene-toluene.toml"]);
+    assert!(
+        text.contains("compress the overhead from 17.4 psia to "),
+        "{text}"
+    );
+    let (_, text) = run(&[
+        "--us", "mccabe", "benzene", "toluene", "--zf", "0.5", "--xd", "0.95", "--xb", "0.05",
+    ]);
+    assert!(
+        text.starts_with("benzene from toluene at 14.7 psia"),
+        "{text}"
+    );
+    let args = [
+        "--us",
+        "shortcut",
+        "pentane=20",
+        "hexane=30",
+        "heptane=30",
+        "octane=20",
+        "--light",
+        "hexane",
+        "--heavy",
+        "heptane",
+    ];
+    let (_, text) = run(&args);
+    assert!(text.contains("at 14.7 psia, feed q"), "{text}");
+}

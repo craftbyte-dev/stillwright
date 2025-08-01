@@ -236,11 +236,7 @@ pub(super) fn utilities_command(
     Ok(if u.notes.is_empty() { 0 } else { 3 })
 }
 
-pub(super) fn cost_command(
-    args: &CostArgs,
-    _sys: units::System,
-    out: &mut dyn Write,
-) -> Result<u8> {
+pub(super) fn cost_command(args: &CostArgs, sys: units::System, out: &mut dyn Write) -> Result<u8> {
     let CostArgs {
         file,
         vessel_price,
@@ -260,10 +256,10 @@ pub(super) fn cost_command(
     }
     let k = cost::cost(&col, &d, &rates)?;
     let mut s = format!(
-        "{}: {} m across, {:.1} m tall, {} trays\n",
+        "{}: {} across, {} tall, {} trays\n",
         col.name,
-        tidy(k.diameter),
-        k.height,
+        sys.length(k.diameter),
+        sys.length(k.height),
         k.trays
     );
     s += &format!(
@@ -353,10 +349,10 @@ pub(super) fn heatpump_command(
     };
     let h = heatpump::evaluate(&col, &d, approach, efficiency, power_price, prices)?;
     let mut s = format!(
-        "{}: compress the overhead from {} to {} kPa, a ratio of {:.2}\n",
+        "{}: compress the overhead from {} to {}, a ratio of {:.2}\n",
         col.name,
-        tidy(h.suction),
-        tidy((h.discharge * 10.0).round() / 10.0),
+        sys.pressure(h.suction),
+        sys.pressure((h.discharge * 10.0).round() / 10.0),
         h.pressure_ratio()
     );
     s += &format!(

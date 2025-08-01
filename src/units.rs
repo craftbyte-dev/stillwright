@@ -273,6 +273,14 @@ impl System {
         }
     }
 
+    /// A pressure difference given in Pa.
+    pub fn pressure_drop(self, pa: f64) -> String {
+        match self {
+            System::Si => format!("{:.1} kPa", pa / 1000.0),
+            System::Us => format!("{:.2} psi", pa / 1000.0 / PSI),
+        }
+    }
+
     /// A molar flow given in kmol/h, as a number in this system.
     pub fn flow_value(self, kmol_h: f64) -> f64 {
         match self {

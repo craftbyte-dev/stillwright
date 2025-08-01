@@ -54,8 +54,8 @@ pub(super) fn mccabe_command(
     };
     let (a, b) = (&mix.components[0].name, &mix.components[1].name);
     let mut s = format!(
-        "{a} from {b} at {} kPa, {} liquid\n",
-        tidy(p),
+        "{a} from {b} at {}, {} liquid\n",
+        sys.pressure(p),
         mix.activity.name()
     );
     s += &format!("feed q {:.3} ({})\n", q, describe_q(q));
@@ -185,10 +185,10 @@ pub(super) fn shortcut_command(
     let r = shortcut::design(&mix, &feed, p, q, keys, |rmin| choice.resolve(rmin))?;
     let c = |t: f64| t - units::ZERO_CELSIUS;
     let mut s = format!(
-        "shortcut design, {} to {} at {} kPa, feed q {:.3}\n",
+        "shortcut design, {} to {} at {}, feed q {:.3}\n",
         mix.components[keys.light].name,
         mix.components[keys.heavy].name,
-        tidy(p),
+        sys.pressure(p),
         q
     );
     s += &format!(
@@ -356,6 +356,7 @@ pub(super) fn packing_command(
     file: &std::path::Path,
     name: Option<&str>,
     flood: Option<f64>,
+    sys: units::System,
     out: &mut dyn Write,
 ) -> Result<u8> {
     if name == Some("list") {
@@ -421,18 +422,18 @@ pub(super) fn packing_command(
         }
     }
     s += &format!(
-        "diameter {} m, HETP {:.2} m: {:.1} m above the feed in {}, {:.1} m below in {}\n",
-        tidy(chosen),
-        packing::hetp(&p),
-        beds.rectifying,
+        "diameter {}, HETP {}: {} above the feed in {}, {} below in {}\n",
+        sys.length(chosen),
+        sys.length(packing::hetp(&p)),
+        sys.length(beds.rectifying),
         plural(beds.rectifying_beds, "bed"),
-        beds.stripping,
+        sys.length(beds.stripping),
         plural(beds.stripping_beds, "bed")
     );
     s += &format!(
-        "packed height {:.1} m, pressure drop {:.1} kPa; {:.0} Pa/m at flood\n",
-        beds.total(),
-        drop / 1000.0,
+        "packed height {}, pressure drop {}; {:.0} Pa/m at flood\n",
+        sys.length(beds.total()),
+        sys.pressure_drop(drop),
         packing::flood_pressure_drop(&p)
     );
     for p in &problems {

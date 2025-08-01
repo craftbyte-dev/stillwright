@@ -811,7 +811,7 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             file,
             packing: name,
             flood,
-        } => columns::packing_command(&file, name.as_deref(), flood, out),
+        } => columns::packing_command(&file, name.as_deref(), flood, sys, out),
         Command::Cost(args) => sizing::cost_command(&args, sys, out),
         Command::Optimise(args) => sizing::optimise_command(&args, sys, out),
         Command::Heatpump(args) => sizing::heatpump_command(&args, sys, out),
