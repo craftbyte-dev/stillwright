@@ -17,6 +17,8 @@ fn the_report_has_every_section_in_order() {
         "## Sieve trays",
         "## Packed alternative",
         "## Energy",
+        "## Stage by stage check",
+        "## Cost",
         "## Review",
     ];
     let mut at = 0;
@@ -32,8 +34,9 @@ fn the_report_has_every_section_in_order() {
 fn the_product_table_has_a_row_per_component_and_a_total() {
     let text = report::markdown(&column("depentaniser")).unwrap();
     let rows = text.lines().filter(|l| l.starts_with("| ")).count();
-    // feed table: header, four components and the total; two tray rows and their header
-    assert_eq!(rows, 1 + 4 + 1 + 1 + 2, "{text}");
+    // feed table: header, four components and the total; two tray rows and their header;
+    // the cost table's header and its four items
+    assert_eq!(rows, 1 + 4 + 1 + 1 + 2 + 1 + 4, "{text}");
     assert!(text.contains("| n-hexane |"));
     assert!(text.contains("| total | 420.00 | 1 |"), "{text}");
 }
@@ -45,4 +48,22 @@ fn the_review_section_carries_the_findings() {
     assert!(review.contains("note: "), "{review}");
     let clean = report::markdown(&column("benzene-toluene")).unwrap();
     assert!(clean.contains("Nothing to look at."));
+}
+
+#[test]
+fn the_stage_by_stage_check_compares_the_recoveries() {
+    let text = report::markdown(&column("benzene-toluene")).unwrap();
+    let part = &text[text.find("## Stage by stage check").unwrap()..text.find("## Cost").unwrap()];
+    assert!(part.contains("benzene "), "{part}");
+    assert!(
+        part.contains("% to the distillate (asked 99.00%)"),
+        "{part}"
+    );
+    assert!(
+        part.contains("answers the product split most strongly"),
+        "{part}"
+    );
+    let cost = &text[text.find("## Cost").unwrap()..text.find("## Review").unwrap()];
+    assert!(cost.contains("| total |"), "{cost}");
+    assert!(cost.contains("Each year:"), "{cost}");
 }

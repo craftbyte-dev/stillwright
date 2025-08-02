@@ -2,10 +2,13 @@
 //! utilities, and the review, in that order, from one column description.
 
 use crate::check::{self, Severity};
+use crate::control;
+use crate::cost::{self, Rates};
 use crate::design;
 use crate::efficiency::{self, Allowances};
 use crate::error::Result;
 use crate::packing;
+use crate::rigorous::{self, Setup};
 use crate::spec::Column;
 use crate::trays;
 use crate::units::ZERO_CELSIUS;
@@ -158,6 +161,8 @@ pub fn markdown(col: &Column) -> Result<String> {
     }
     s += &format!("- running cost about {} a year\n\n", num(u.cost, 0));
 
+    s += &simulated(col, &d)?;
+    s += &costed(col, &d)?;
     s += "## Review\n\n";
     let findings = check::check(col)?;
     if findings.is_empty() {
@@ -171,4 +176,61 @@ pub fn markdown(col: &Column) -> Result<String> {
         s += &format!("- {tag}: {}\n", f.message);
     }
     Ok(s)
+}
+
+/// The design simulated stage by stage, with the recoveries it reaches and the tray to
+/// control on.
+fn simulated(col: &Column, d: &design::Summary) -> Result<String> {
+    let mut s = String::from("## Stage by stage check\n\n");
+    let setup = Setup::from_design(col, d, 0.7);
+    let p = match rigorous::simulate_energy(&col.mix, &setup) {
+        Ok(p) => p,
+        Err(e) => {
+            s += &format!("The simulation did not settle: {e}.\n\n");
+            return Ok(s);
+        }
+    };
+    let (lk, hk) = (col.keys.light, col.keys.heavy);
+    let names: Vec<&str> = col.mix.components.iter().map(|c| c.name.as_str()).collect();
+    let got_l = p.d[lk] / col.feed[lk];
+    let got_h = p.b[hk] / col.feed[hk];
+    s += &format!(
+        "Simulated with energy balances on {} stages and 0.7 kPa lost per stage: {} {}% to the distillate (asked {}%), {} {}% to the bottoms (asked {}%), in {} passes.\n\n",
+        setup.stages,
+        names[lk],
+        num(got_l * 100.0, 2),
+        num(col.keys.light_recovery * 100.0, 2),
+        names[hk],
+        num(got_h * 100.0, 2),
+        num(col.keys.heavy_recovery * 100.0, 2),
+        p.iterations
+    );
+    if let Ok(choice) = control::choose(&col.mix, &setup, 0.005) {
+        s += &format!(
+            "The temperature on stage {} answers the product split most strongly; the slope of the profile is steepest on stage {}.\n\n",
+            choice.by_gain, choice.by_slope
+        );
+    }
+    Ok(s)
+}
+
+/// What the trayed column costs at the default rates and the site's prices.
+fn costed(col: &Column, d: &design::Summary) -> Result<String> {
+    let rates = Rates {
+        prices: col.site.prices,
+        ..Rates::default()
+    };
+    let k = cost::cost(col, d, &rates)?;
+    Ok(format!(
+        "## Cost\n\n| item | installed |\n|---|---:|\n| shell, {} t | {} |\n| trays | {} |\n| exchangers, {} m2 | {} |\n| total | {} |\n\nEach year: {} of capital at a charge of {}%, {} of utilities.\n\n",
+        num(k.vessel.mass / 1000.0, 1),
+        num(k.shell_cost, 0),
+        num(k.tray_cost, 0),
+        num(k.condenser_area + k.reboiler_area, 0),
+        num(k.exchanger_cost, 0),
+        num(k.capital, 0),
+        num(k.capital_per_year, 0),
+        num(rates.capital_charge * 100.0, 0),
+        num(k.energy_per_year, 0)
+    ))
 }
