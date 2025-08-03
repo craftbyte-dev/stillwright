@@ -163,3 +163,20 @@ fn a_component_with_one_fit_reports_that_fit() {
     assert_eq!(b.fitted_to(), b.antoine.t_max);
     assert!(!b.covers(500.0));
 }
+
+#[test]
+fn components_can_be_chosen_by_boiling_range() {
+    let all = component::boiling_between(None);
+    assert_eq!(all.len(), library().len());
+    let mid = component::boiling_between(Some((333.15, 393.15)));
+    assert!(mid.iter().all(|c| {
+        let t = c.normal_boiling_point();
+        (333.15..=393.15).contains(&t)
+    }));
+    let names: Vec<&str> = mid.iter().map(|c| c.name.as_str()).collect();
+    assert!(names.contains(&"benzene") && names.contains(&"water") && names.contains(&"toluene"));
+    assert!(!names.contains(&"n-pentane") && !names.contains(&"p-xylene"));
+    // the ends may be given either way round
+    assert_eq!(component::boiling_between(Some((393.15, 333.15))), mid);
+    assert!(component::boiling_between(Some((150.0, 160.0))).is_empty());
+}

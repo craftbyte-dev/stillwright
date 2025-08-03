@@ -1113,3 +1113,29 @@ fn packing_cost_and_recompression_follow_the_us_flag() {
     let (_, text) = run(&args);
     assert!(text.contains("at 14.7 psia, feed q"), "{text}");
 }
+
+#[test]
+fn components_filters_by_boiling_range_and_prints_json() {
+    let (code, text) = run(&["components", "--boils-between", "60C,120C"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("benzene") && !text.contains("n-pentane"),
+        "{text}"
+    );
+    let (code, text) = run(&["components", "--json", "--boils-between", "75C,85C"]);
+    assert_eq!(code, 0, "{text}");
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let names: Vec<&str> = v
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["name"].as_str().unwrap())
+        .collect();
+    assert!(
+        names.contains(&"ethanol") && names.contains(&"benzene"),
+        "{names:?}"
+    );
+    let (code, text) = run(&["components", "--boils-between", "60C"]);
+    assert_eq!(code, 2);
+    assert!(text.contains("two temperatures"), "{text}");
+}

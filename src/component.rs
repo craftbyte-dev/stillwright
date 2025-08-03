@@ -275,6 +275,21 @@ pub fn library() -> Vec<Component> {
     all
 }
 
+/// The library's components whose normal boiling points lie between two temperatures in
+/// kelvin, either way round, lightest first; all of them for `None`.
+pub fn boiling_between(range: Option<(f64, f64)>) -> Vec<Component> {
+    let all = library();
+    match range {
+        None => all,
+        Some((a, b)) => {
+            let (lo, hi) = (a.min(b), a.max(b));
+            all.into_iter()
+                .filter(|c| (lo..=hi).contains(&c.normal_boiling_point()))
+                .collect()
+        }
+    }
+}
+
 /// Look a component up by name, formula is not used since isomers share one; aliases and
 /// spellings without hyphens or spaces are accepted ("n-hexane", "nhexane", "hexane", "nC6").
 pub fn find(name: &str) -> Result<Component> {

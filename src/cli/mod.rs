@@ -89,6 +89,12 @@ enum Command {
     Components {
         /// Show one component in full instead of the table
         name: Option<String>,
+        /// Only those whose normal boiling point lies between two temperatures, as in 60C,120C
+        #[arg(long, value_delimiter = ',', conflicts_with = "name")]
+        boils_between: Vec<String>,
+        /// Print the table as JSON
+        #[arg(long, conflicts_with = "name")]
+        json: bool,
     },
     /// Bubble point of a liquid, as in: bubble benzene=0.4 toluene=0.6 --pressure 1atm
     Bubble(PointArgs),
@@ -969,10 +975,43 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
             write_out(out, &text)?;
             Ok(0)
         }
-        Command::Components { name } => {
-            let text = match name {
-                Some(n) => equilibrium::component_card(&component::find(&n)?),
-                None => equilibrium::component_table(&component::library()),
+        Command::Components {
+            name,
+            boils_between,
+            json,
+        } => {
+            if let Some(n) = name {
+                write_out(out, &equilibrium::component_card(&component::find(&n)?))?;
+                return Ok(0);
+            }
+            let range = match boils_between.as_slice() {
+                [] => None,
+                [lo, hi] => Some((units::temperature(lo)?, units::temperature(hi)?)),
+                _ => {
+                    return Err(Error::spec(
+                        "give two temperatures to boil between, as in --boils-between 60C,120C",
+                    ))
+                }
+            };
+            let chosen = component::boiling_between(range);
+            let text = if json {
+                let rows: Vec<serde_json::Value> = chosen
+                    .iter()
+                    .map(|c| {
+                        serde_json::json!({
+                            "name": c.name,
+                            "formula": c.formula,
+                            "molar_mass": c.molar_mass,
+                            "normal_boiling_point_k": c.normal_boiling_point(),
+                            "tc_k": c.tc,
+                            "pc_kpa": c.pc,
+                            "omega": c.omega,
+                        })
+                    })
+                    .collect();
+                to_json(&rows)?
+            } else {
+                equilibrium::component_table(&chosen)
             };
             write_out(out, &text)?;
             Ok(0)
