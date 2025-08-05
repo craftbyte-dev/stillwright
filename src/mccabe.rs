@@ -317,6 +317,15 @@ fn argmax(f: impl Fn(f64) -> f64, a: f64, b: f64) -> (f64, f64) {
 /// keeps both operating lines below the equilibrium curve, found by pinching at the q line
 /// and checking for a tangent pinch on either side of it.
 pub fn minimum_reflux(curve: &Curve, zf: f64, q: f64, xd: f64, xb: f64) -> Result<Minimum> {
+    // an azeotrope between the products puts the distillate out of reach at any reflux
+    for i in 0..=100 {
+        let x = xb + (xd - xb) * i as f64 / 100.0;
+        if curve.y(x)? <= x {
+            return Err(Error::spec(format!(
+                "the equilibrium curve meets the diagonal near {x:.3}, between the bottoms and the distillate: an azeotrope is in the way"
+            )));
+        }
+    }
     let (xq, yq) = q_pinch(curve, zf, q)?;
     if yq <= xq {
         return Err(Error::spec(

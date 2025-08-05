@@ -101,3 +101,36 @@ fn a_map_needs_at_least_a_few_seeds() {
     // anything under three divisions is raised to three, which has one interior seed
     assert_eq!(residue::map(&m, 101.325, 1).unwrap().len(), 1);
 }
+
+#[test]
+fn an_interior_azeotrope_is_settled_by_newton() {
+    use stillwright::activity::Activity;
+    let c = component::find_all(&["n-hexane", "cyclohexane", "benzene"]).unwrap();
+    let m = Mixture::new(
+        c,
+        Activity::Nrtl {
+            b: vec![
+                vec![0.0, 200.0, 200.0],
+                vec![200.0, 0.0, 200.0],
+                vec![200.0, 200.0, 0.0],
+            ],
+            alpha: vec![vec![0.3; 3]; 3],
+        },
+    )
+    .unwrap();
+    let curves = residue::map(&m, 101.325, 4).unwrap();
+    let (light, _) = residue::nodes(&curves);
+    assert_eq!(light.len(), 1, "{light:?}");
+    let node = &light[0].0;
+    assert!(node.x.iter().all(|v| *v > 0.1), "{:?}", node.x);
+    // at a ternary azeotrope the vapour matches the liquid
+    let e = m.bubble_t(&node.x, 101.325).unwrap();
+    for (x, y) in node.x.iter().zip(&e.y) {
+        assert!((x - y).abs() < 1e-9, "{x} {y}");
+    }
+    // it boils below every pure component
+    assert!(m
+        .components
+        .iter()
+        .all(|c| node.t < c.normal_boiling_point()));
+}

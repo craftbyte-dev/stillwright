@@ -90,3 +90,15 @@ fn a_non_ideal_flash_converges_and_balances() {
     close(0.5 * f.y[0] + 0.5 * f.x[0], 0.3, 1e-8);
     assert!(f.y[0] > 0.45, "{}", f.y[0]);
 }
+
+#[test]
+fn every_phase_has_words_and_flashing_to_all_vapour_reaches_the_dew_point() {
+    assert_eq!(Phase::Liquid.describe(), "all liquid");
+    assert_eq!(Phase::TwoPhase.describe(), "two phase");
+    assert_eq!(Phase::Vapour.describe(), "all vapour");
+    let m = hydrocarbons();
+    let z = [0.3, 0.4, 0.3];
+    let f = flash::at_fraction(&m, &z, 1.0, 101.325).unwrap();
+    close(f.t, m.dew_t(&z, 101.325).unwrap().t, 1e-9);
+    assert_eq!(f.phase, Phase::Vapour);
+}

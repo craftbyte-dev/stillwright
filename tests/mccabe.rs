@@ -446,3 +446,55 @@ fn a_side_stream_out_of_place_is_refused() {
     // drawing more than the reflux
     assert!(mccabe::side_draw(&c, &spec(0.2), 30.0, 0.8).is_err());
 }
+
+#[test]
+fn a_stripping_side_tangent_can_set_the_minimum_reflux() {
+    use stillwright::activity::Activity;
+    let comps = component::find_all(&["benzene", "toluene"]).unwrap();
+    let m = Mixture::new(
+        comps,
+        Activity::Margules {
+            a12: -0.8,
+            a21: 1.0,
+        },
+    )
+    .unwrap();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let min = mccabe::minimum_reflux(&c, 0.5, 1.0, 0.95, 0.02).unwrap();
+    assert!(min.tangent);
+    // the pinch sits below the feed, on the stripping side
+    assert!(min.pinch.0 < 0.5, "{min:?}");
+    let spec = Spec {
+        feed: 100.0,
+        zf: 0.5,
+        q: 1.0,
+        xd: 0.95,
+        xb: 0.02,
+        reflux: min.reflux * 1.1,
+        murphree: 1.0,
+    };
+    assert!(mccabe::design(&c, &spec).is_ok());
+}
+
+#[test]
+fn an_azeotrope_between_the_products_is_refused() {
+    use stillwright::activity::Activity;
+    let comps = component::find_all(&["benzene", "toluene"]).unwrap();
+    let m = Mixture::new(
+        comps,
+        Activity::Margules {
+            a12: -2.0,
+            a21: 1.5,
+        },
+    )
+    .unwrap();
+    let c = Curve {
+        mix: &m,
+        p: 101.325,
+    };
+    let e = mccabe::minimum_reflux(&c, 0.5, 1.0, 0.95, 0.02).unwrap_err();
+    assert!(e.to_string().contains("azeotrope is in the way"), "{e}");
+}
