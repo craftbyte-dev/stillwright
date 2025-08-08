@@ -13,6 +13,7 @@ use clap::{Parser, Subcommand};
 use crate::azeotrope;
 use crate::batch;
 use crate::check;
+use crate::compare;
 use crate::component::{self, Component};
 use crate::control;
 use crate::cost;
@@ -212,6 +213,11 @@ enum Command {
         /// Draw the curves into this SVG file
         #[arg(long)]
         svg: Option<std::path::PathBuf>,
+    },
+    /// Trays against packing for the column in a description file
+    Compare {
+        /// The column description, a TOML file
+        file: std::path::PathBuf,
     },
     /// Write a Markdown design report for a column description
     Report {
@@ -869,6 +875,36 @@ pub fn run(args: &[String], out: &mut dyn Write) -> Result<u8> {
                 text += &format!("curves written to {}\n", path.display());
             }
             write_out(out, &text)?;
+            Ok(0)
+        }
+        Command::Compare { file } => {
+            let col = spec::load(&file)?;
+            let d = design::run(&col)?;
+            let (t, p) = compare::compare(&col, &d)?;
+            let mut s = format!(
+                "{}\n{:<36} {:>10} {:>10} {:>14} {:>9}\n",
+                col.name, "fitted with", "diameter", "height", "pressure drop", "shell t"
+            );
+            for o in [&t, &p] {
+                s += &format!(
+                    "{:<36} {:>10} {:>10} {:>14} {:>9.1}\n",
+                    o.name,
+                    sys.length(o.diameter),
+                    sys.length(o.height),
+                    sys.pressure_drop(o.pressure_drop),
+                    o.shell / 1000.0
+                );
+            }
+            let saved = t.pressure_drop - p.pressure_drop;
+            s += &format!(
+                "packing loses {} less pressure; the trayed shell is {:.0}% of the packed one\n",
+                sys.pressure_drop(saved.max(0.0)),
+                100.0 * t.shell / p.shell
+            );
+            if col.p < 50.0 && saved > 0.0 {
+                s += "under vacuum every kilopascal saved lowers the bottoms temperature: packing is the usual choice\n";
+            }
+            write_out(out, &s)?;
             Ok(0)
         }
         Command::Report { file, output } => {

@@ -8,6 +8,7 @@ pub mod azeotrope;
 pub mod batch;
 pub mod check;
 pub mod cli;
+pub mod compare;
 pub mod component;
 pub mod control;
 pub mod cost;

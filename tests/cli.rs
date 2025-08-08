@@ -1139,3 +1139,24 @@ fn components_filters_by_boiling_range_and_prints_json() {
     assert_eq!(code, 2);
     assert!(text.contains("two temperatures"), "{text}");
 }
+
+#[test]
+fn compare_sets_trays_beside_packing() {
+    let (code, text) = run(&["compare", "examples/benzene-toluene.toml"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.lines().nth(2).unwrap().starts_with("sieve trays"),
+        "{text}"
+    );
+    assert!(text.contains("packing loses "), "{text}");
+    let vacuum = std::fs::read_to_string("examples/benzene-toluene.toml")
+        .unwrap()
+        .replace("pressure = \"1.2 bar\"", "pressure = \"30 kPa\"");
+    let dir = std::env::temp_dir().join(format!("stillwright-cmp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("vacuum.toml");
+    std::fs::write(&path, vacuum).unwrap();
+    let (_, text) = run(&["compare", path.to_str().unwrap()]);
+    assert!(text.contains("under vacuum"), "{text}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
