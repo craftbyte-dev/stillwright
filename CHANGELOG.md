@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- Distillation sequences ranked by their vapour load, multicomponent simple stills and a
+  reflux sweep showing where more reflux stops buying stages.
+- Trays against packing for one column, a tray's operating envelope, an elevation sketch and
+  a tray by tray rating of the simulated column.
+- Live steam stripping and partial condensers from the column file, feeds given as component
+  flows, and a second vapour pressure fit for water above its boiling point.
+- The report now checks the design stage by stage, names a control tray and costs the column.
+- A minimum reflux across an azeotrope is refused rather than reported as nonsense.
+
 ## 0.2.0
 
 - Packed columns: a catalogue, flooding bounded by pressure drop, HETP, beds and Robbins

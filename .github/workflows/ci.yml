@@ -101,6 +101,16 @@ jobs:
           expect 0 $sw rigorous examples/benzene-toluene.toml --meet --svg drawings/benzene-profile.svg
           expect 0 $sw residue examples/acetone-recovery.toml --svg drawings/acetone-map.svg
           expect 0 $sw fit ethanol water examples/ethanol-water-1atm.csv --svg drawings/ethanol-fit.svg
+          expect 0 $sw compare examples/benzene-toluene.toml
+          expect 0 $sw sweep examples/benzene-toluene.toml --steps 6 --svg drawings/sweep.svg
+          expect 0 $sw control examples/benzene-toluene.toml
+          expect 0 $sw preheat examples/benzene-toluene.toml
+          expect 0 $sw heatpump examples/benzene-toluene.toml
+          expect 0 $sw cost examples/depentaniser.toml
+          expect 0 $sw optimise examples/benzene-toluene.toml --steps 4
+          expect 0 $sw draw examples/depentaniser.toml --output drawings/depentaniser.svg --packed
+          expect 0 $sw trays examples/benzene-toluene.toml --svg drawings/envelope.svg
+          expect 0 $sw --us design examples/benzene-toluene.toml
           for f in examples/*.toml; do
             name=$(basename "$f" .toml)
             $sw report "$f" --output "drawings/$name.md"
@@ -121,6 +131,12 @@ jobs:
           $sw shortcut pentane=20 hexane=30 heptane=30 octane=20 --light hexane --heavy heptane
           $sw batch benzene toluene --x0 0.5 --until 0.15 --mode composition --stages 8 --xd 0.95
           $sw packing examples/benzene-toluene.toml --packing list
+          $sw sequence pentane=20 hexane=30 heptane=30 octane=20
+          $sw rayleigh pentane=30 hexane=40 heptane=30 --share 0.4
+          $sw swing ethanol water --zf 0.1 --pressures "20 kPa,10 bar"
+          $sw new benzene=0.4 toluene=0.6 --flow 200
+          $sw components --boils-between 60C,120C
+          $sw explain
       - uses: actions/upload-artifact@v4
         with:
           name: drawings
